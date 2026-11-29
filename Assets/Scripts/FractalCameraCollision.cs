@@ -6,8 +6,7 @@ using Unity.Cinemachine;
 public class FractalCameraCollision : CinemachineExtension
 {
     [SerializeField] private float voxelSize = 0.25f;
-    [SerializeField] private int fractalIterations = 4;
-    [SerializeField] private float cameraRadius = 0.35f;
+    [SerializeField] private float cameraRadius = 0.22f;
     [SerializeField] private float minDistanceFromTarget = 0.05f;
     [SerializeField] private float recoverSmoothTime = 0.12f;
 
@@ -30,27 +29,26 @@ public class FractalCameraCollision : CinemachineExtension
 
         if (desiredDist < 0.001f) return;
 
+        int iterations = FractalField.CurrentIterations > 0 ? FractalField.CurrentIterations : 4;
         Vector3 dir = toCam / desiredDist;
         float targetDist = desiredDist;
 
-        // 1. プレイヤーからカメラ方向へのボクセルレイキャスト
         if (FractalField.RaycastVoxel(
                 targetPos,
                 dir,
                 desiredDist + cameraRadius,
                 voxelSize,
-                fractalIterations,
+                iterations,
                 out float hitDist,
                 out _))
         {
             targetDist = Mathf.Clamp(hitDist - cameraRadius, minDistanceFromTarget, desiredDist);
         }
 
-        // 2. 最終位置が壁の中・角にめり込んでいないかSDFで保証（埋まり脱出）
         Vector3 testPos = targetPos + dir * targetDist;
         for (int i = 0; i < 6; i++)
         {
-            float sdf = FractalField.EvaluateSDF(testPos, fractalIterations);
+            float sdf = FractalField.EvaluateSDF(testPos, iterations);
             if (sdf >= cameraRadius) break;
 
             float pullBack = Mathf.Max(cameraRadius - sdf, voxelSize * 0.5f);

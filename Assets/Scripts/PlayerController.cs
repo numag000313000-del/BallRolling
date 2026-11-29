@@ -12,7 +12,15 @@ public class PlayerController : MonoBehaviour
 
     [Header("通常移動設定")]
     [SerializeField] private float moveSpeed = 200f;
+    [SerializeField] private float groundAssistForce = 18f;      // 階段坂で空転を防ぐ補助推進力
     [SerializeField] private float airControlAcceleration = 12f;
+
+    [Header("段差踏破アシスト（ボクセル階段対策）")]
+    [SerializeField] private bool enableStepUp = true;
+    [SerializeField] private float maxStepHeight = 0.55f;        // 自動で登れる最大段差（0.25m×2段強）
+    [SerializeField] private float stepProbeDistance = 0.38f;    // 球の前端から前方への先読み距離
+    [SerializeField] private float stepClimbSpeed = 9.0f;        // 段差を持ち上げる速度(m/s)
+    [SerializeField] private float stepForwardBoost = 6.0f;      // 段差接触時の水平速度維持アシスト
 
     [Header("チャージ・ブレーキ設定")]
     [SerializeField] private float chargeRate = 180f;
@@ -31,11 +39,11 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float minBrakeRegenSpeed = 1.5f;
 
     [Header("動的最高速度・速度抑制設定")]
-    [SerializeField] private float baseMaxSpeed = 25.0f;         // 初期の最大速度
-    [SerializeField] private float absoluteMaxSpeed = 80.0f;     // 転がり続けたときの最終上限
-    [SerializeField] private float maxSpeedGrowthRate = 4.0f;    // 転がり継続時の1秒あたり上限上昇量
-    [SerializeField] private float maxSpeedDecayRate = 12.0f;    // 減速・停止時の上限戻り速度
-    [SerializeField] private float growthSpeedRatio = 0.75f;     // 現在上限のこの割合以上で転がると上限が伸びる
+    [SerializeField] private float baseMaxSpeed = 25.0f;
+    [SerializeField] private float absoluteMaxSpeed = 80.0f;
+    [SerializeField] private float maxSpeedGrowthRate = 4.0f;
+    [SerializeField] private float maxSpeedDecayRate = 12.0f;
+    [SerializeField] private float growthSpeedRatio = 0.75f;
     [SerializeField] private float speedDeceleration = 20.0f;
     [SerializeField] private float boostGraceDuration = 1.0f;
 
@@ -61,6 +69,7 @@ public class PlayerController : MonoBehaviour
 
     private float defaultLinearDamping;
     private float defaultAngularDamping;
+    private float worldRadius = 0.5f;
     private float storedPower = 0f;
     private float currentEnergy = 0f;
     private float currentMaxSpeed = 25.0f;
@@ -86,9 +95,7 @@ public class PlayerController : MonoBehaviour
         sphereCollider = GetComponent<SphereCollider>();
 
         currentMaxSpeed = baseMaxSpeed;
-
-        // 絶対最高速度に到達できるよう、球体半径から必要な角速度上限を余裕を持って設定
-        float worldRadius = Mathf.Max(0.1f, sphereCollider.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y, transform.lossyScale.z));
+        worldRadius = Mathf.Max(0.1f, sphereCollider.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y, transform.lossyScale.z));
         rb.maxAngularVelocity = Mathf.Max(50f, (absoluteMaxSpeed / worldRadius) * 1.25f);
 
         defaultLinearDamping = rb.linearDamping;
@@ -157,27 +164,54 @@ public class PlayerController : MonoBehaviour
         Vector3 horizontalVel = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
         float currentHorizontalSpeed = horizontalVel.magnitude;
 
-        // 1. 通常移動
-        if (moveInputHeld && cameraTransform != null)
+        Vector3 moveDir = Vector3.zero;
+        if (cameraTransform != null)
         {
             Vector3 camForward = cameraTransform.forward;
             camForward.y = 0f;
             if (camForward.sqrMagnitude > 0.0001f)
             {
-                camForward.Normalize();
-                if (effectivelyGrounded)
-                {
-                    Vector3 torqueDirection = Vector3.Cross(Vector3.up, camForward);
-                    rb.AddTorque(torqueDirection * moveSpeed, ForceMode.Acceleration);
-                }
-                else
-                {
-                    rb.AddForce(camForward * airControlAcceleration, ForceMode.Acceleration);
-                }
+                moveDir = camForward.normalized;
             }
         }
 
-        // 2. 動的最高速度の更新（転がり継続で上昇、減速・ブレーキで緩やかに戻る）
+        // 1. 通常移動（トルク + 階段坂での空転を防ぐ補助推進力）
+        if (moveInputHeld && moveDir.sqrMagnitude > 0.0001f)
+        {
+            if (effectivelyGrounded)
+            {
+                Vector3 torqueDirection = Vector3.Cross(Vector3.up, moveDir);
+                rb.AddTorque(torqueDirection * moveSpeed, ForceMode.Acceleration);
+                rb.AddForce(moveDir * groundAssistForce, ForceMode.Acceleration);
+            }
+            else
+            {
+                rb.AddForce(moveDir * airControlAcceleration, ForceMode.Acceleration);
+            }
+        }
+
+        // 2. SDF連動オートステップアップ（0.25m〜0.5mのボクセル段差を滑らかに踏破）
+        if (enableStepUp && effectivelyGrounded && !chargeInputHeld)
+        {
+            Vector3 probeDir = Vector3.zero;
+            if (moveInputHeld && moveDir.sqrMagnitude > 0.0001f)
+            {
+                probeDir = moveDir;
+            }
+            else if (currentHorizontalSpeed > 1.5f)
+            {
+                probeDir = horizontalVel / currentHorizontalSpeed;
+            }
+
+            if (probeDir.sqrMagnitude > 0.0001f)
+            {
+                ApplyVoxelStepUp(probeDir, currentHorizontalSpeed);
+                horizontalVel = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
+                currentHorizontalSpeed = horizontalVel.magnitude;
+            }
+        }
+
+        // 3. 動的最高速度の更新
         bool isRollingFast = effectivelyGrounded
             && moveInputHeld
             && !chargeInputHeld
@@ -203,7 +237,7 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        // 3. 地上エネルギー回復
+        // 4. 地上エネルギー回復
         statusLabel = effectivelyGrounded ? "GROUND" : "AIR";
         if (effectivelyGrounded && currentEnergy < maxEnergy)
         {
@@ -213,7 +247,7 @@ public class PlayerController : MonoBehaviour
             statusLabel = speedRatio > 0.1f ? "ROLL REGEN" : "IDLE REGEN";
         }
 
-        // 4. チャージ・ブレーキ
+        // 5. チャージ・ブレーキ
         if (chargeInputHeld)
         {
             if (effectivelyGrounded)
@@ -262,7 +296,7 @@ public class PlayerController : MonoBehaviour
             rb.angularDamping = defaultAngularDamping;
         }
 
-        // 5. ブースト解放
+        // 6. ブースト解放
         if (releaseBoostRequested)
         {
             releaseBoostRequested = false;
@@ -289,7 +323,7 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        // 6. ジャンプ
+        // 7. ジャンプ
         if (jumpRequested)
         {
             jumpRequested = false;
@@ -301,7 +335,7 @@ public class PlayerController : MonoBehaviour
             }
         }
 
-        // 7. 速度抑制（動的上限 currentMaxSpeed を基準にする）
+        // 8. 速度抑制
         bool isRollingDownhill = isGrounded && rb.linearVelocity.y < -0.1f && groundNormal.y < 0.99f;
         if (isGrounded && !isRollingDownhill && boostGraceTimer <= 0f && currentHorizontalSpeed > currentMaxSpeed)
         {
@@ -314,6 +348,61 @@ public class PlayerController : MonoBehaviour
             horizontalVel = horizontalVel.normalized * controlledSpeed;
             rb.linearVelocity = new Vector3(horizontalVel.x, rb.linearVelocity.y, horizontalVel.z);
         }
+    }
+
+    private void ApplyVoxelStepUp(Vector3 probeDir, float currentHorizontalSpeed)
+    {
+        int iters = FractalField.CurrentIterations > 0 ? FractalField.CurrentIterations : 4;
+        Vector3 pos = rb.position;
+        float footY = pos.y - worldRadius;
+
+        // 速度が速いほど少し手前から先読みして引っかかりを防ぐ
+        float dynamicReach = worldRadius + stepProbeDistance + Mathf.Clamp(currentHorizontalSpeed * Time.fixedDeltaTime * 1.2f, 0f, 0.55f);
+        Vector3 probeBase = new Vector3(pos.x + probeDir.x * dynamicReach, footY, pos.z + probeDir.z * dynamicReach);
+
+        // 足元付近に段差（固体）がなければ不要
+        float lowSdf = FractalField.EvaluateSDF(probeBase + Vector3.up * 0.14f, iters);
+        if (lowSdf > 0.06f) return;
+
+        // maxStepHeight の範囲で上面（空間へ抜ける高さ）を探す
+        float stepTopOffset = -1f;
+        const float sampleInterval = 0.125f;
+        for (float h = 0.25f; h <= maxStepHeight + 0.05f; h += sampleInterval)
+        {
+            float d = FractalField.EvaluateSDF(probeBase + Vector3.up * h, iters);
+            if (d > 0.06f)
+            {
+                stepTopOffset = h;
+                break;
+            }
+        }
+
+        // 見つからない場合は高い壁なので登らない
+        if (stepTopOffset < 0f) return;
+
+        // 登った先の球体中心・頭上に十分な空間があるか検証（天井へのめり込み防止）
+        Vector3 landingCenter = probeBase + Vector3.up * (stepTopOffset + worldRadius);
+        if (FractalField.EvaluateSDF(landingCenter, iters) < worldRadius * 0.72f) return;
+        if (FractalField.EvaluateSDF(pos + Vector3.up * (stepTopOffset + worldRadius * 0.5f), iters) < worldRadius * 0.7f) return;
+
+        // 跳ね上がらないようフレームあたり一定量だけ滑らかに持ち上げる
+        float lift = Mathf.Min(stepTopOffset + 0.03f, stepClimbSpeed * Time.fixedDeltaTime);
+        rb.position = new Vector3(pos.x, pos.y + lift, pos.z);
+
+        // 落下成分を打ち消し、段差衝突で殺された水平速度を補助
+        Vector3 vel = rb.linearVelocity;
+        if (vel.y < 0.25f)
+        {
+            vel.y = 0.25f;
+        }
+
+        float forwardSpeed = Vector3.Dot(new Vector3(vel.x, 0f, vel.z), probeDir);
+        if (moveInputHeld && forwardSpeed < stepForwardBoost)
+        {
+            vel += probeDir * ((stepForwardBoost - forwardSpeed) * 0.5f);
+        }
+
+        rb.linearVelocity = vel;
     }
 
     private void OnCollisionEnter(Collision collision) => AccumulateGroundContacts(collision);
@@ -345,9 +434,8 @@ public class PlayerController : MonoBehaviour
         }
         else
         {
-            float radius = sphereCollider.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y, transform.lossyScale.z);
-            float castRadius = radius * 0.85f;
-            float castDistance = (radius - castRadius) + groundCheckMargin;
+            float castRadius = worldRadius * 0.85f;
+            float castDistance = (worldRadius - castRadius) + groundCheckMargin;
 
             if (Physics.SphereCast(transform.position, castRadius, Vector3.down, out RaycastHit hit, castDistance, groundLayer, QueryTriggerInteraction.Ignore)
                 && hit.normal.y >= minGroundNormalY)
@@ -392,5 +480,10 @@ public class PlayerController : MonoBehaviour
         LensSettings lens = freeLookCamera.Lens;
         lens.FieldOfView = Mathf.Lerp(lens.FieldOfView, targetFOV, Time.deltaTime * fovSmoothSpeed);
         freeLookCamera.Lens = lens;
+    }
+
+    public void RefillEnergy()
+    {
+        currentEnergy = maxEnergy;
     }
 }

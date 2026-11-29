@@ -7,6 +7,48 @@ using UnityEngine.Rendering.Universal;
 
 public class FractalVoxelRendererFeature : ScriptableRendererFeature
 {
+    public struct WorldVisualTheme
+    {
+        public Color paletteLow;
+        public Color paletteMid;
+        public Color paletteHigh;
+        public Color skyZenith;
+        public Color skyHorizon;
+        public Color abyssFog;
+        public float fogDensity;
+        public float volumetricIntensity;
+    }
+
+    public static WorldVisualTheme ActiveTheme = new WorldVisualTheme
+    {
+        paletteLow = new Color(0.28f, 0.33f, 0.40f),
+        paletteMid = new Color(0.56f, 0.60f, 0.65f),
+        paletteHigh = new Color(0.84f, 0.85f, 0.87f),
+        skyZenith = new Color(0.10f, 0.28f, 0.68f),
+        skyHorizon = new Color(0.55f, 0.72f, 0.88f),
+        abyssFog = new Color(0.10f, 0.16f, 0.26f),
+        fogDensity = 0.0012f,
+        volumetricIntensity = 0.45f
+    };
+
+    private static int pendingResetToken = 0;
+
+    public static void ApplyWorldTheme(WorldVisualTheme theme)
+    {
+        ActiveTheme = theme;
+        pendingResetToken++;
+    }
+
+    public static void UpdateWorldThemeSmooth(WorldVisualTheme theme)
+    {
+        ActiveTheme = theme;
+    }
+
+    public static void RequestHistoryReset()
+    {
+        pendingResetToken++;
+    }
+
     [System.Serializable]
     public class Settings
     {
@@ -22,15 +64,13 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
         [Header("Direct Lighting & GI (Photon-style)")]
         [Range(4f, 32f)] public float shadowSharpness = 16f;
         public bool enableGI = true;
-        [Range(0.2f, 3.0f)] public float giIntensity = 1.1f;
+        [Range(0.2f, 3.0f)] public float giIntensity = 0.95f;
         [Range(0.05f, 0.5f)] public float temporalBlend = 0.14f;
         [Range(0, 4)] public int atrousIterations = 2;
 
-        [Header("Atmosphere, Volumetrics & Sharpening")]
+        [Header("Atmosphere & Sharpening")]
         public bool renderSky = true;
-        [Range(0.0002f, 0.005f)] public float fogDensity = 0.0012f;
-        [Range(0f, 2.5f)] public float volumetricIntensity = 0.85f;
-        [Range(0f, 1.0f)] public float sharpenStrength = 0.45f;
+        [Range(0f, 1.0f)] public float sharpenStrength = 0.40f;
     }
 
     public Settings settings = new Settings();
@@ -80,6 +120,7 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
         public Matrix4x4 prevViewProj;
         public Matrix4x4 prevInvViewProj;
         public int frameIndex;
+        public int lastResetToken;
         public bool valid;
 
         public void Release()
@@ -102,7 +143,6 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
         private Material compositeMaterial;
         private readonly Dictionary<int, CameraHistory> histories = new Dictionary<int, CameraHistory>();
 
-        // Texture IDs
         private static readonly int DirectAOOutId = Shader.PropertyToID("_DirectAOOut");
         private static readonly int RawGIOutId = Shader.PropertyToID("_RawGIOut");
         private static readonly int AlbedoOutId = Shader.PropertyToID("_AlbedoOut");
@@ -127,13 +167,21 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
         private static readonly int VoxelColorTexId = Shader.PropertyToID("_VoxelColorTex");
         private static readonly int VoxelDepthTexId = Shader.PropertyToID("_VoxelDepthTex");
 
-        // Uniform IDs
         private static readonly int GpuViewProjId = Shader.PropertyToID("_GpuViewProj");
         private static readonly int InvViewProjId = Shader.PropertyToID("_InvViewProj");
         private static readonly int PrevViewProjId = Shader.PropertyToID("_PrevViewProj");
         private static readonly int PrevInvViewProjId = Shader.PropertyToID("_PrevInvViewProj");
         private static readonly int ScreenSizeId = Shader.PropertyToID("_ScreenSize");
         private static readonly int SunDirId = Shader.PropertyToID("_SunDir");
+
+        private static readonly int PaletteLowId = Shader.PropertyToID("_PaletteLow");
+        private static readonly int PaletteMidId = Shader.PropertyToID("_PaletteMid");
+        private static readonly int PaletteHighId = Shader.PropertyToID("_PaletteHigh");
+        private static readonly int SkyZenithColorId = Shader.PropertyToID("_SkyZenithColor");
+        private static readonly int SkyHorizonColorId = Shader.PropertyToID("_SkyHorizonColor");
+        private static readonly int AbyssFogColorId = Shader.PropertyToID("_AbyssFogColor");
+
+        private static readonly int TerrainTypeId = Shader.PropertyToID("_TerrainType");
         private static readonly int VoxelSizeId = Shader.PropertyToID("_VoxelSize");
         private static readonly int MaxDistanceId = Shader.PropertyToID("_MaxDistance");
         private static readonly int LodDistanceId = Shader.PropertyToID("_LodDistance");
@@ -166,6 +214,8 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
             public Matrix4x4 invViewProj;
             public Vector4 screenSize;
             public Vector4 sunDir;
+            public WorldVisualTheme theme;
+            public int terrainType;
             public float voxelSize;
             public float maxDistance;
             public float lodDistance;
@@ -224,12 +274,13 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
             public Matrix4x4 invViewProj;
             public Vector4 screenSize;
             public Vector4 sunDir;
+            public WorldVisualTheme theme;
+            public int terrainType;
             public int frameIndex;
-            public float fogDensity;
-            public float volumetricIntensity;
             public int renderSky;
             public float timeSec;
             public int fractalIterations;
+            public float maxDistance;
         }
 
         private class CASPassData
@@ -289,9 +340,10 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
             reallocated |= RenderingUtils.ReAllocateHandleIfNeeded(ref hist.normalDepthA, rtDesc, FilterMode.Point, TextureWrapMode.Clamp, name: $"FractalNDA_{camId}");
             reallocated |= RenderingUtils.ReAllocateHandleIfNeeded(ref hist.normalDepthB, rtDesc, FilterMode.Point, TextureWrapMode.Clamp, name: $"FractalNDB_{camId}");
 
-            if (reallocated)
+            if (reallocated || hist.lastResetToken != pendingResetToken)
             {
                 hist.valid = false;
+                hist.lastResetToken = pendingResetToken;
             }
 
             return hist;
@@ -354,9 +406,12 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                 ? -RenderSettings.sun.transform.forward
                 : new Vector3(0.4f, 0.8f, 0.3f).normalized;
             float timeSec = UnityEngine.Application.isPlaying ? Time.time : Time.realtimeSinceStartup;
+            int activeTerrainType = (int)FractalField.CurrentTerrainType;
+            int activeIterations = FractalField.CurrentIterations > 0 ? FractalField.CurrentIterations : settings.fractalIterations;
+            WorldVisualTheme theme = ActiveTheme;
 
-            // Pass 1: Primary Raymarch + Crisp Direct + High-Freq AO + 1spp GI
-            using (var builder = renderGraph.AddComputePass<RaymarchPassData>("Fractal Raymarch (Crisp Direct + GI)", out var data))
+            // Pass 1: Raymarch
+            using (var builder = renderGraph.AddComputePass<RaymarchPassData>("Fractal Raymarch", out var data))
             {
                 data.cs = settings.raymarchCompute;
                 data.kernel = settings.raymarchCompute.FindKernel("CSRaymarch");
@@ -371,10 +426,12 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                 data.invViewProj = invViewProj;
                 data.screenSize = screenSize;
                 data.sunDir = sunDir;
+                data.theme = theme;
+                data.terrainType = activeTerrainType;
                 data.voxelSize = settings.voxelSize;
                 data.maxDistance = settings.maxDistance;
                 data.lodDistance = settings.lodDistance;
-                data.fractalIterations = settings.fractalIterations;
+                data.fractalIterations = activeIterations;
                 data.frameIndex = hist.frameIndex;
                 data.enableGI = settings.enableGI ? 1 : 0;
                 data.giIntensity = settings.giIntensity;
@@ -401,6 +458,14 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                     cmd.SetComputeMatrixParam(d.cs, InvViewProjId, d.invViewProj);
                     cmd.SetComputeVectorParam(d.cs, ScreenSizeId, d.screenSize);
                     cmd.SetComputeVectorParam(d.cs, SunDirId, d.sunDir);
+                    cmd.SetComputeVectorParam(d.cs, PaletteLowId, d.theme.paletteLow);
+                    cmd.SetComputeVectorParam(d.cs, PaletteMidId, d.theme.paletteMid);
+                    cmd.SetComputeVectorParam(d.cs, PaletteHighId, d.theme.paletteHigh);
+                    cmd.SetComputeVectorParam(d.cs, SkyZenithColorId, d.theme.skyZenith);
+                    cmd.SetComputeVectorParam(d.cs, SkyHorizonColorId, d.theme.skyHorizon);
+                    cmd.SetComputeVectorParam(d.cs, AbyssFogColorId, d.theme.abyssFog);
+
+                    cmd.SetComputeIntParam(d.cs, TerrainTypeId, d.terrainType);
                     cmd.SetComputeFloatParam(d.cs, VoxelSizeId, d.voxelSize);
                     cmd.SetComputeFloatParam(d.cs, MaxDistanceId, d.maxDistance);
                     cmd.SetComputeFloatParam(d.cs, LodDistanceId, d.lodDistance);
@@ -515,8 +580,8 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                 denoisedGI = src;
             }
 
-            // Pass 4: Resolve (Crisp Direct + Denoised GI * AO + Volumetrics + Sky)
-            using (var builder = renderGraph.AddComputePass<ResolvePassData>("Fractal Photon Resolve", out var data))
+            // Pass 4: Resolve
+            using (var builder = renderGraph.AddComputePass<ResolvePassData>("Fractal Resolve", out var data))
             {
                 data.cs = settings.raymarchCompute;
                 data.kernel = settings.raymarchCompute.FindKernel("CSResolve");
@@ -529,12 +594,13 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                 data.invViewProj = invViewProj;
                 data.screenSize = screenSize;
                 data.sunDir = sunDir;
+                data.theme = theme;
+                data.terrainType = activeTerrainType;
                 data.frameIndex = hist.frameIndex;
-                data.fogDensity = settings.fogDensity;
-                data.volumetricIntensity = settings.volumetricIntensity;
                 data.renderSky = settings.renderSky ? 1 : 0;
                 data.timeSec = timeSec;
-                data.fractalIterations = settings.fractalIterations;
+                data.fractalIterations = activeIterations;
+                data.maxDistance = settings.maxDistance;
 
                 builder.UseTexture(directAO, AccessFlags.Read);
                 builder.UseTexture(denoisedGI, AccessFlags.Read);
@@ -552,19 +618,25 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                     cmd.SetComputeMatrixParam(d.cs, InvViewProjId, d.invViewProj);
                     cmd.SetComputeVectorParam(d.cs, ScreenSizeId, d.screenSize);
                     cmd.SetComputeVectorParam(d.cs, SunDirId, d.sunDir);
+                    cmd.SetComputeVectorParam(d.cs, SkyZenithColorId, d.theme.skyZenith);
+                    cmd.SetComputeVectorParam(d.cs, SkyHorizonColorId, d.theme.skyHorizon);
+                    cmd.SetComputeVectorParam(d.cs, AbyssFogColorId, d.theme.abyssFog);
+
+                    cmd.SetComputeIntParam(d.cs, TerrainTypeId, d.terrainType);
                     cmd.SetComputeIntParam(d.cs, FrameIndexId, d.frameIndex);
-                    cmd.SetComputeFloatParam(d.cs, FogDensityId, d.fogDensity);
-                    cmd.SetComputeFloatParam(d.cs, VolumetricIntensityId, d.volumetricIntensity);
+                    cmd.SetComputeFloatParam(d.cs, FogDensityId, d.theme.fogDensity);
+                    cmd.SetComputeFloatParam(d.cs, VolumetricIntensityId, d.theme.volumetricIntensity);
                     cmd.SetComputeIntParam(d.cs, RenderSkyId, d.renderSky);
                     cmd.SetComputeFloatParam(d.cs, TimeSecId, d.timeSec);
                     cmd.SetComputeIntParam(d.cs, FractalIterationsId, d.fractalIterations);
+                    cmd.SetComputeFloatParam(d.cs, MaxDistanceId, d.maxDistance);
 
                     cmd.DispatchCompute(d.cs, d.kernel, (d.width + 7) / 8, (d.height + 7) / 8, 1);
                 });
             }
 
-            // Pass 5: Contrast Adaptive Sharpening (CAS)
-            using (var builder = renderGraph.AddComputePass<CASPassData>("Fractal CAS Sharpen", out var data))
+            // Pass 5: HDR-Safe CAS
+            using (var builder = renderGraph.AddComputePass<CASPassData>("Fractal CAS", out var data))
             {
                 data.cs = settings.raymarchCompute;
                 data.kernel = settings.raymarchCompute.FindKernel("CSCAS");
@@ -591,7 +663,7 @@ public class FractalVoxelRendererFeature : ScriptableRendererFeature
                 });
             }
 
-            // Pass 6: Composite Color & SV_Depth into URP Scene
+            // Pass 6: Composite Color & SV_Depth
             using (var builder = renderGraph.AddRasterRenderPass<CompositePassData>("Fractal Voxel Composite", out var data))
             {
                 data.material = compositeMaterial;

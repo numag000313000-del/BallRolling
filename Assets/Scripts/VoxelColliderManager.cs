@@ -14,11 +14,10 @@ public class VoxelColliderManager : MonoBehaviour
     [SerializeField] private int fractalIterations = 4;
 
     [Header("コライダー生成設定")]
-    [SerializeField] private LayerMask groundLayer = 1 << 3;
-    private int resolvedGroundLayer;
+    [SerializeField] private int groundLayerIndex = 3; // Layer 3 = Ground
     [SerializeField] private PhysicsMaterial voxelPhysicsMaterial;
-    [SerializeField] private float aroundPadding = 2.5f;         // 広めに確保して更新頻度を下げる
-    [SerializeField] private float rebuildMoveThreshold = 0.75f; // この距離動くまで再生成しない
+    [SerializeField] private float aroundPadding = 2.5f;
+    [SerializeField] private float rebuildMoveThreshold = 0.75f;
     [SerializeField] private float lookaheadSeconds = 0.08f;
     [SerializeField] private float maxLookaheadDistance = 4.0f;
     [SerializeField] private int initialPoolSize = 128;
@@ -27,8 +26,9 @@ public class VoxelColliderManager : MonoBehaviour
     [SerializeField] private bool enableFloatingOrigin = true;
     [SerializeField] private float floatingOriginThreshold = 512f;
 
+    public event Action<Vector3> OnOriginShifted;
     public float VoxelSize => voxelSize;
-    public int FractalIterations => fractalIterations;
+    public int FractalIterations => FractalField.CurrentIterations > 0 ? FractalField.CurrentIterations : fractalIterations;
 
     private readonly struct RectKey : IEquatable<RectKey>
     {
@@ -65,8 +65,6 @@ public class VoxelColliderManager : MonoBehaviour
 
     private void Awake()
     {
-        resolvedGroundLayer = MaskToLayer(groundLayer);
-
         GameObject rootObj = new GameObject("VoxelColliderPool");
         rootObj.transform.SetParent(transform, false);
         poolRoot = rootObj.transform;
@@ -93,16 +91,34 @@ public class VoxelColliderManager : MonoBehaviour
         RefreshColliders(force: shifted);
     }
 
+    public void ForceRebuildImmediate()
+    {
+        foreach (var kv in activeColliders)
+        {
+            BoxCollider col = kv.Value;
+            col.gameObject.SetActive(false);
+            pool.Push(col);
+        }
+        activeColliders.Clear();
+        lastBuildPos = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+
+        if (playerRb != null)
+        {
+            RefreshColliders(force: true);
+        }
+    }
+
     private bool CheckFloatingOrigin()
     {
         if (!enableFloatingOrigin) return false;
 
         Vector3 pos = playerRb.position;
+        float period = FractalField.WorldRepeatPeriod;
         float shiftX = Mathf.Abs(pos.x) > floatingOriginThreshold
-            ? Mathf.Round(pos.x / FractalField.CellSize) * FractalField.CellSize
+            ? Mathf.Round(pos.x / period) * period
             : 0f;
         float shiftZ = Mathf.Abs(pos.z) > floatingOriginThreshold
-            ? Mathf.Round(pos.z / FractalField.CellSize) * FractalField.CellSize
+            ? Mathf.Round(pos.z / period) * period
             : 0f;
 
         if (shiftX == 0f && shiftZ == 0f) return false;
@@ -116,6 +132,7 @@ public class VoxelColliderManager : MonoBehaviour
             freeLookCamera.OnTargetObjectWarped(playerRb.transform, delta);
         }
 
+        OnOriginShifted?.Invoke(delta);
         return true;
     }
 
@@ -129,7 +146,6 @@ public class VoxelColliderManager : MonoBehaviour
         }
         Vector3 predicted = pos + lookahead;
 
-        // ヒステリシス判定：移動量が少なく、先読み位置も現在の生成範囲内なら更新をスキップ
         if (!force)
         {
             float movedSq = (pos - lastBuildPos).sqrMagnitude;
@@ -180,6 +196,7 @@ public class VoxelColliderManager : MonoBehaviour
         int py = sy + 2;
         int pz = sz + 2;
         bool[] solid = new bool[px * py * pz];
+        int iters = FractalIterations;
 
         for (int z = -1; z <= sz; z++)
         {
@@ -192,12 +209,11 @@ public class VoxelColliderManager : MonoBehaviour
                 for (int x = -1; x <= sx; x++)
                 {
                     int wx = minC.x + x;
-                    solid[yOff + (x + 1)] = FractalField.IsVoxelSolid(wx, wy, wz, voxelSize, fractalIterations);
+                    solid[yOff + (x + 1)] = FractalField.IsVoxelSolid(wx, wy, wz, voxelSize, iters);
                 }
             }
         }
 
-        // 各YスライスでXZ平面の2D Greedy Meshingを実行し、継ぎ目のない矩形コライダーを生成
         bool[] surfaceMask = new bool[sx * sz];
 
         for (int y = 0; y < sy; y++)
@@ -227,14 +243,12 @@ public class VoxelColliderManager : MonoBehaviour
                 {
                     if (!surfaceMask[z * sx + x]) continue;
 
-                    // X方向へ可能な限り伸ばす
                     int w = 1;
                     while (x + w < sx && surfaceMask[z * sx + (x + w)])
                     {
                         w++;
                     }
 
-                    // Z方向へ同じ幅wで可能な限り伸ばす
                     int h = 1;
                     bool canExpandZ = true;
                     while (z + h < sz && canExpandZ)
@@ -251,7 +265,6 @@ public class VoxelColliderManager : MonoBehaviour
                         if (canExpandZ) h++;
                     }
 
-                    // 結合済みセルをクリア
                     for (int dz = 0; dz < h; dz++)
                     {
                         int clearRow = (z + dz) * sx;
@@ -321,7 +334,7 @@ public class VoxelColliderManager : MonoBehaviour
     private BoxCollider CreatePooledCollider()
     {
         GameObject obj = new GameObject("VoxelCol");
-        obj.layer = resolvedGroundLayer;
+        obj.layer = groundLayerIndex;
         obj.transform.SetParent(poolRoot, false);
 
         Rigidbody colRb = obj.AddComponent<Rigidbody>();
@@ -332,30 +345,5 @@ public class VoxelColliderManager : MonoBehaviour
         col.sharedMaterial = voxelPhysicsMaterial;
         obj.SetActive(false);
         return col;
-}
-
-    private void OnDrawGizmos()
-    {
-        if (activeColliders == null || activeColliders.Count == 0) return;
-
-        Gizmos.color = new Color(0f, 1f, 0.3f, 0.8f);
-        foreach (var kv in activeColliders)
-        {
-            BoxCollider col = kv.Value;
-            if (col != null && col.gameObject.activeInHierarchy)
-            {
-                Gizmos.DrawWireCube(col.transform.position, col.size);
-            }
-        }
-    }
-
-    private static int MaskToLayer(LayerMask mask)
-    {
-        int bits = mask.value;
-        for (int i = 0; i < 32; i++)
-        {
-            if ((bits & (1 << i)) != 0) return i;
-        }
-        return 0;
     }
 }

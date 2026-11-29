@@ -7,7 +7,7 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 
 // Pass 1 outputs (Raymarch)
-RWTexture2D<float4> _DirectAOOut;    // rgb: crisp direct lighting, a: high-freq AO
+RWTexture2D<float4> _DirectAOOut;    // rgb: crisp direct + sky specular, a: high-freq AO
 RWTexture2D<float4> _RawGIOut;       // rgb: 1spp GI irradiance, a: 1.0
 RWTexture2D<float4> _AlbedoOut;      // rgb: albedo, a: hitT (<= 0 for sky)
 RWTexture2D<float4> _NormalDepthOut; // rgb: world normal, a: hitT
@@ -40,6 +40,15 @@ float4x4 _PrevInvViewProj;
 float4   _ScreenSize; // x: width, y: height, z: 1/width, w: 1/height
 float4   _SunDir;
 
+// World theme palette uniforms
+float4 _PaletteLow;
+float4 _PaletteMid;
+float4 _PaletteHigh;
+float4 _SkyZenithColor;
+float4 _SkyHorizonColor;
+float4 _AbyssFogColor;
+
+int   _TerrainType; // 0: Menger, 1: Sandstone Canyon, 2: Gyroid Cavern
 float _VoxelSize;
 float _MaxDistance;
 float _LodDistance;
@@ -57,9 +66,18 @@ int   _RenderSky;
 float _TimeSec;
 int   _StepSize;
 
-static const float CELL_SIZE = 128.0;
-static const float HALF_CELL = 64.0;
+static const float MENGER_CELL_SIZE = 128.0;
+static const float MENGER_HALF_CELL = 64.0;
+static const float WORLD_REPEAT = 256.0;
 static const float PI_VAL = 3.14159265;
+static const float TWO_PI_VAL = 6.28318530718;
+static const float GYROID_K1 = TWO_PI_VAL * 2.0 / WORLD_REPEAT;
+static const float GYROID_K2 = TWO_PI_VAL * 5.0 / WORLD_REPEAT;
+static const float GYROID_K3 = TWO_PI_VAL * 11.0 / WORLD_REPEAT;
+static const float CANYON_K1 = TWO_PI_VAL * 1.0 / WORLD_REPEAT;
+static const float CANYON_K2 = TWO_PI_VAL * 3.0 / WORLD_REPEAT;
+static const float CANYON_K3 = TWO_PI_VAL * 7.0 / WORLD_REPEAT;
+static const float BRIDGE_K  = TWO_PI_VAL / 128.0;
 
 #if UNITY_REVERSED_Z
 static const float FAR_DEVICE_DEPTH = 0.0;
@@ -79,23 +97,33 @@ float RepeatCentered(float v, float period)
     return t - period * floor(t / period) - halfP;
 }
 
+float SmoothMin(float a, float b, float k)
+{
+    float h = saturate(0.5 + 0.5 * (b - a) / k);
+    return lerp(b, a, h) - k * h * (1.0 - h);
+}
+
 float sdBox(float3 p, float3 b)
 {
     float3 q = abs(p) - b;
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-// Analytical Fractal SDF (exact match with FractalField.cs)
-float FractalSDF(float3 worldPos)
+float Gyroid(float3 p)
 {
-    float floorDist = worldPos.y + CELL_SIZE;
+    return dot(sin(p), cos(p.yzx));
+}
+
+float EvaluateMenger(float3 worldPos)
+{
+    float floorDist = worldPos.y + MENGER_CELL_SIZE;
 
     float3 p;
-    p.x = RepeatCentered(worldPos.x + 32.0, CELL_SIZE);
-    p.z = RepeatCentered(worldPos.z + 32.0, CELL_SIZE);
-    p.y = worldPos.y + HALF_CELL;
+    p.x = RepeatCentered(worldPos.x + 32.0, MENGER_CELL_SIZE);
+    p.z = RepeatCentered(worldPos.z + 32.0, MENGER_CELL_SIZE);
+    p.y = worldPos.y + MENGER_HALF_CELL;
 
-    float3 q = p / HALF_CELL;
+    float3 q = p / MENGER_HALF_CELL;
     float d = sdBox(q, float3(1.0, 1.0, 1.0));
 
     float s = 1.0;
@@ -114,8 +142,81 @@ float FractalSDF(float3 worldPos)
         d = max(d, c);
     }
 
-    float mengerDist = d * HALF_CELL;
+    float mengerDist = d * MENGER_HALF_CELL;
     return min(mengerDist, floorDist);
+}
+
+// World 2: Terraced Sandstone Canyon + Sweeping Natural Arch Bridges
+float EvaluateSandstoneCanyon(float3 worldPos)
+{
+    float floorDist = worldPos.y + 128.0;
+
+    float x = worldPos.x;
+    float z = worldPos.z;
+
+    float h1 = sin(x * CANYON_K1) * cos(z * CANYON_K1) * 24.0;
+    float h2 = (1.0 - abs(sin(x * CANYON_K2 + z * CANYON_K1 + 1.1) + cos(z * CANYON_K2 - x * CANYON_K1 + 0.7)) * 0.5) * 20.0;
+    float h3 = sin(x * CANYON_K3 - z * CANYON_K2) * cos(z * CANYON_K3 + x * CANYON_K2) * 4.5;
+    float baseH = h1 + h2 + h3 - 10.0;
+
+    float tStep = baseH / 8.0;
+    float fStep = tStep - floor(tStep);
+    float terracedH = (floor(tStep) + smoothstep(0.18, 0.82, fStep)) * 8.0;
+    float finalH = lerp(baseH, terracedH, 0.55);
+
+    float terrainDist = (worldPos.y - finalH) * 0.26;
+
+    float bx = RepeatCentered(x, 128.0);
+    float bz = RepeatCentered(z + 32.0, 128.0);
+    float bridgeZ = bz - 14.0 * sin(bx * BRIDGE_K);
+    float bridgeY = worldPos.y - (14.0 * cos(bx * BRIDGE_K) + 12.0);
+
+    float2 q = float2(abs(bridgeZ) - 6.5, abs(bridgeY) - 2.6);
+    float bridgeDist = (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0)) * 0.55;
+
+    float combined = SmoothMin(terrainDist, bridgeDist, 5.5);
+    return min(combined, floorDist);
+}
+
+float EvaluateGyroidCavern(float3 worldPos)
+{
+    float floorDist = worldPos.y + 128.0;
+
+    float g1 = Gyroid(worldPos * GYROID_K1);
+    float g2 = Gyroid(worldPos * GYROID_K2 + float3(1.7, 3.1, 2.3)) * 0.32;
+    float g3 = Gyroid(worldPos * GYROID_K3 + float3(4.2, -1.9, 0.8)) * 0.10;
+
+    float g = g1 + g2 + g3;
+    float caveDist = (g + 0.28) / 0.24;
+
+    float topClip = worldPos.y - 36.0;
+    float terrainDist = max(caveDist, topClip);
+
+    return min(terrainDist, floorDist);
+}
+
+// Analytical Fractal SDF (exact match with FractalField.cs)
+float FractalSDF(float3 worldPos)
+{
+    float result = 0.0;
+    [branch]
+    if (_TerrainType == 1)
+    {
+        result = EvaluateSandstoneCanyon(worldPos);
+    }
+    else
+    {
+        [branch]
+        if (_TerrainType == 2)
+        {
+            result = EvaluateGyroidCavern(worldPos);
+        }
+        else
+        {
+            result = EvaluateMenger(worldPos);
+        }
+    }
+    return result;
 }
 
 float3 CalcSDFNormal(float3 p, float eps)
@@ -183,6 +284,24 @@ float CloudFBM(float2 p)
     return v;
 }
 
+float SampleCloudDensity(float2 cloudUV)
+{
+    float c1 = CloudFBM(cloudUV);
+    float c2 = CloudFBM(cloudUV * 2.3 + float2(4.2, -2.7));
+    return smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+}
+
+// Photon-inspired cloud shadows projected from the sky layer onto world geometry
+float EvaluateCloudShadow(float3 worldPos, float3 sunDir)
+{
+    float denom = max(sunDir.y, 0.20);
+    float cloudAlt = 420.0;
+    float2 projectedXZ = worldPos.xz + sunDir.xz * ((cloudAlt - worldPos.y) / denom);
+    float2 cloudUV = (projectedXZ / cloudAlt) * 0.65 + float2(_TimeSec * 0.004, _TimeSec * 0.002);
+    float density = SampleCloudDensity(cloudUV);
+    return lerp(1.0, 0.45, density);
+}
+
 void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b)
 {
     float3 up = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
@@ -193,7 +312,7 @@ void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b)
 float3 SampleCosineHemisphere(float3 n, float2 u)
 {
     float r = sqrt(saturate(u.x));
-    float phi = 2.0 * PI_VAL * u.y;
+    float phi = TWO_PI_VAL * u.y;
     float x = r * cos(phi);
     float y = r * sin(phi);
     float z = sqrt(max(0.0, 1.0 - u.x));
@@ -210,35 +329,44 @@ float HenyeyGreenstein(float cosTheta, float g)
     return (1.0 - g2) / (4.0 * PI_VAL * pow(denom, 1.5));
 }
 
-// Clear atmospheric sky in Linear space
+// Physically-motivated atmospheric transmittance for sun color (Rayleigh + Ozone)
+float3 EvaluateSunColor(float3 sunDir)
+{
+    float elev = saturate(sunDir.y);
+    float opticalDepth = 1.0 / (elev + 0.14);
+    float3 extinction = float3(0.11, 0.26, 0.56);
+    float3 transmittance = exp(-extinction * (opticalDepth - 0.85) * 0.72);
+    return saturate(transmittance) * float3(1.85, 1.78, 1.68);
+}
+
 float3 EvaluateAtmosphere(float3 dir, float3 sunDir, bool includeSunDisk, bool includeClouds)
 {
-    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
     float cosTheta = dot(dir, sunDir);
+    float3 sunTint = EvaluateSunColor(sunDir);
 
-    float3 zenithDay   = float3(0.10, 0.28, 0.68);
-    float3 horizonDay  = float3(0.55, 0.72, 0.88);
-    float3 zenithDusk  = float3(0.06, 0.10, 0.26);
-    float3 horizonDusk = float3(0.82, 0.45, 0.26);
-
-    float3 zenith  = lerp(zenithDusk, zenithDay, sunElev);
-    float3 horizon = lerp(horizonDusk, horizonDay, sunElev);
-    float3 ground  = float3(0.08, 0.11, 0.17);
+    float3 zenith  = _SkyZenithColor.rgb;
+    float3 horizon = _SkyHorizonColor.rgb;
+    float3 ground  = _AbyssFogColor.rgb * 0.75;
 
     float3 sky;
     if (dir.y >= 0.0)
     {
-        float h = pow(1.0 - saturate(dir.y), 2.8);
+        float h = pow(1.0 - saturate(dir.y), 2.6);
         sky = lerp(zenith, horizon, h);
+
+        // Warm horizon band near sun azimuth (Photon-style golden scatter)
+        float sunAzimuth = pow(saturate(cosTheta * 0.5 + 0.5), 3.0);
+        sky += sunTint * (h * sunAzimuth * 0.22);
     }
     else
     {
         sky = lerp(horizon * 0.45, ground, saturate(-dir.y * 2.5));
     }
 
-    float mie = HenyeyGreenstein(cosTheta, 0.76);
-    float3 sunTint = lerp(float3(1.25, 0.60, 0.28), float3(1.10, 1.02, 0.92), sunElev);
-    sky += sunTint * mie * 0.24;
+    // Dual-lobe Mie scattering (tight core + broad atmospheric halo)
+    float mieTight = HenyeyGreenstein(cosTheta, 0.82);
+    float mieBroad = HenyeyGreenstein(cosTheta, 0.42);
+    sky += sunTint * (mieTight * 0.18 + mieBroad * 0.12);
 
     if (includeClouds && dir.y > 0.02)
     {
@@ -247,15 +375,17 @@ float3 EvaluateAtmosphere(float3 dir, float3 sunDir, bool includeSunDisk, bool i
         float c2 = CloudFBM(cloudUV * 2.3 + float2(4.2, -2.7));
         float density = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
         float horizonFade = smoothstep(0.02, 0.22, dir.y);
-        density *= horizonFade * 0.82;
+        density *= horizonFade * 0.84;
 
         float2 sunOffset = sunDir.xz * 0.12;
         float shadowSample = CloudFBM(cloudUV + sunOffset);
-        float cloudLit = saturate(1.0 - (shadowSample - c1) * 2.6);
+        float cloudLit = saturate(1.0 - (shadowSample - c1) * 2.8);
 
-        float3 cloudDark = lerp(zenith * 0.55, horizon * 0.68, 0.45);
-        float3 cloudBright = sunTint * (1.10 + mie * 0.30);
-        float3 cloudColor = lerp(cloudDark, cloudBright, cloudLit * 0.75 + 0.25);
+        // Silver-lining forward scatter on cloud edges near the sun
+        float silverLining = mieTight * 0.28 * (1.0 - density * 0.5);
+        float3 cloudDark = lerp(zenith * 0.52, horizon * 0.66, 0.48);
+        float3 cloudBright = sunTint * (0.85 + silverLining);
+        float3 cloudColor = lerp(cloudDark, cloudBright, cloudLit * 0.78 + 0.22);
 
         sky = lerp(sky, cloudColor, density);
     }
@@ -269,27 +399,81 @@ float3 EvaluateAtmosphere(float3 dir, float3 sunDir, bool includeSunDisk, bool i
     return sky;
 }
 
-// Neutralized sky irradiance for natural shadow tint (avoids neon-blue shadows)
 float3 EvaluateGISky(float3 dir, float3 sunDir)
 {
     float3 sky = EvaluateAtmosphere(dir, sunDir, false, false);
     float luma = LuminanceRGB(sky);
-    float3 muted = lerp(float3(luma, luma, luma), sky, 0.35);
-    return muted * 0.36;
+    float3 muted = lerp(float3(luma, luma, luma), sky, 0.42);
+    return muted * 0.34;
 }
 
 float3 EvaluateAlbedo(float3 worldPos, float3 normal, int3 cell, bool isVoxel)
 {
-    float heightFactor = saturate((worldPos.y + CELL_SIZE) / CELL_SIZE);
-    float3 baseColor = lerp(float3(0.28, 0.33, 0.40), float3(0.84, 0.85, 0.87), heightFactor);
+    float heightFactor = saturate((worldPos.y + 64.0) / 108.0);
+    float3 baseColor = heightFactor < 0.5
+        ? lerp(_PaletteLow.rgb, _PaletteMid.rgb, heightFactor * 2.0)
+        : lerp(_PaletteMid.rgb, _PaletteHigh.rgb, (heightFactor - 0.5) * 2.0);
+
+    if (_TerrainType == 2)
+    {
+        // Mossy limestone accent on upward-facing cave ledges
+        float upSlope = smoothstep(0.55, 0.95, normal.y);
+        float patchNoise = ValueNoise2D(worldPos.xz * 0.08);
+        float mossMask = upSlope * smoothstep(0.35, 0.75, patchNoise) * saturate((worldPos.y + 80.0) / 90.0);
+        baseColor = lerp(baseColor, float3(0.24, 0.44, 0.22), mossMask * 0.75);
+    }
+    else if (_TerrainType == 1)
+    {
+        // Sedimentary sandstone strata bands + sandy mesa tops
+        float strataNoise = ValueNoise2D(worldPos.xz * 0.03) * 3.0;
+        float strata = 0.90 + 0.14 * sin((worldPos.y + strataNoise) * 0.65);
+        float fineStrata = 0.96 + 0.06 * sin(worldPos.y * 2.2);
+        baseColor *= strata * fineStrata;
+
+        float topSand = smoothstep(0.75, 0.98, normal.y);
+        baseColor = lerp(baseColor, _PaletteHigh.rgb * float3(1.03, 0.99, 0.93), topSand * 0.45);
+    }
 
     if (isVoxel)
     {
-        float checker = (((cell.x + cell.y + cell.z) & 1) != 0) ? 0.96 : 1.04;
+        float checker = (((cell.x + cell.y + cell.z) & 1) != 0) ? 0.97 : 1.03;
         baseColor *= checker;
     }
 
     return baseColor;
+}
+
+// Photon-inspired subtle voxel edge highlight factor
+float ComputeVoxelEdgeFactor(float3 worldPos, float3 normal, bool isVoxel)
+{
+    if (!isVoxel) return 0.0;
+
+    float3 local = frac(worldPos / _VoxelSize);
+    float3 edgeDist = min(local, 1.0 - local);
+    float border = 1.0;
+    if (abs(normal.x) > 0.5) border = min(edgeDist.y, edgeDist.z);
+    else if (abs(normal.y) > 0.5) border = min(edgeDist.x, edgeDist.z);
+    else border = min(edgeDist.x, edgeDist.y);
+
+    return 1.0 - smoothstep(0.0, 0.11, border);
+}
+
+// GGX microfacet specular + Burley diffuse modifier
+float DistributionGGX(float ndoth, float roughness)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float d = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI_VAL * d * d, 1e-4);
+}
+
+float GeometrySmithApprox(float ndotv, float ndotl, float roughness)
+{
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    float gv = ndotv / max(ndotv * (1.0 - k) + k, 1e-4);
+    float gl = ndotl / max(ndotl * (1.0 - k) + k, 1e-4);
+    return gv * gl;
 }
 
 void GetPrimaryRay(uint2 pixel, float4x4 invViewProj, out float3 ro, out float3 rd)
@@ -312,8 +496,10 @@ bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lo
     hitVoxel = true;
 
     float t = 0.0;
-    float enterBand = voxelSize * 2.2;
-    float exitBand  = voxelSize * 3.8;
+    float prevT = 0.0;
+    float lastDist = 1e6;
+    float enterBand = voxelSize * 1.45;
+    float exitBand  = voxelSize * 2.8;
 
     float3 safeRd = float3(
         abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
@@ -335,43 +521,80 @@ bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lo
     float3 tDelta = abs(voxelSize * invRd);
 
     [loop]
-    for (int iter = 0; iter < 128; iter++)
+    for (int iter = 0; iter < 256; iter++)
     {
         if (t >= maxDist) return false;
 
         float3 pos = ro + rd * t;
         float dist = FractalSDF(pos);
+        lastDist = dist;
 
         if (t >= lodDist)
         {
-            float eps = max(voxelSize * 0.5, t * 0.0022);
+            float eps = max(voxelSize * 0.45, t * 0.0022);
             if (dist <= eps)
             {
+                if (dist < -eps && t > prevT)
+                {
+                    float lo = prevT;
+                    float hi = t;
+                    for (int b = 0; b < 5; b++)
+                    {
+                        float mid = 0.5 * (lo + hi);
+                        if (FractalSDF(ro + rd * mid) <= eps) hi = mid;
+                        else lo = mid;
+                    }
+                    t = hi;
+                    pos = ro + rd * t;
+                }
                 hitT = t;
                 hitNormal = CalcSDFNormal(pos, eps * 1.5);
                 hitCell = int3(floor(pos / voxelSize));
                 hitVoxel = false;
                 return true;
             }
-            t += max(dist * 0.95, eps);
+            prevT = t;
+            t += max(dist * 0.85, eps);
             continue;
         }
 
         if (dist > enterBand)
         {
-            t += max(dist - voxelSize * 0.9, voxelSize * 0.5);
+            float minStep = max(voxelSize * 0.45, t * 0.0025);
+            prevT = t;
+            t += max(dist * 0.85 - voxelSize * 0.72, minStep);
             continue;
         }
 
         int3 cell = int3(floor(pos / voxelSize));
+
+        // Overshoot recovery: bisect back into empty space before starting 3D-DDA
+        if (IsVoxelSolid(cell, voxelSize) && t > prevT)
+        {
+            float lo = prevT;
+            float hi = t;
+            for (int b = 0; b < 6; b++)
+            {
+                float mid = 0.5 * (lo + hi);
+                int3 midCell = int3(floor((ro + rd * mid) / voxelSize));
+                if (IsVoxelSolid(midCell, voxelSize))
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+            t = lo;
+            pos = ro + rd * t;
+            cell = int3(floor(pos / voxelSize));
+        }
+
         float3 nextBoundary = (float3(cell) + stepOffset) * voxelSize;
         float3 tMax = (nextBoundary - pos) * invRd;
 
         if (IsVoxelSolid(cell, voxelSize))
         {
-            hitT = t;
+            hitT = max(t, 0.001);
             hitCell = cell;
-            hitNormal = -rd;
+            hitNormal = CalcSDFNormal(pos, voxelSize * 0.5);
             hitVoxel = true;
             return true;
         }
@@ -420,6 +643,7 @@ bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lo
 
             float3 center = (float3(cell) + 0.5) * voxelSize;
             float cellDist = FractalSDF(center);
+            lastDist = cellDist;
 
             if (cellDist <= 0.0)
             {
@@ -432,21 +656,32 @@ bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lo
 
             if (cellDist > exitBand || t + localT >= lodDist)
             {
-                t += localT + voxelSize * 0.1;
+                prevT = t + localT;
+                t += localT + max(voxelSize * 0.25, cellDist * 0.5);
                 break;
             }
 
             if (ddaStep == 63)
             {
-                t += localT + voxelSize * 0.1;
+                prevT = t + localT;
+                t += localT + max(voxelSize * 0.5, cellDist * 0.5);
             }
         }
+    }
+
+    if (t < maxDist && lastDist < max(voxelSize * 8.0, t * 0.06))
+    {
+        float3 endPos = ro + rd * t;
+        hitT = t;
+        hitNormal = CalcSDFNormal(endPos, max(voxelSize, t * 0.004));
+        hitCell = int3(floor(endPos / voxelSize));
+        hitVoxel = false;
+        return true;
     }
 
     return false;
 }
 
-// Artifact-free soft shadow (no y = h*h/(2*ph) instability on fractal corners)
 float TraceSoftShadow(float3 ro, float3 rd, float maxDist, float k)
 {
     float res = 1.0;
@@ -465,7 +700,6 @@ float TraceSoftShadow(float3 ro, float3 rd, float maxDist, float k)
     return smoothstep(0.0, 1.0, saturate(res));
 }
 
-// Local high-frequency contact AO for crisp depth in corners and crevices
 float ComputeHighFreqAO(float3 pos, float3 normal)
 {
     float occ = 0.0;
@@ -477,7 +711,7 @@ float ComputeHighFreqAO(float3 pos, float3 normal)
         occ += max(0.0, h - d) * weight / h;
         weight *= 0.58;
     }
-    return clamp(1.0 - occ * 0.48, 0.28, 1.0);
+    return clamp(1.0 - occ * 0.48, 0.26, 1.0);
 }
 
 bool TraceSecondarySDF(float3 ro, float3 rd, float maxDist, out float hitT)
@@ -519,16 +753,16 @@ float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uin
 {
     if (_VolumetricIntensity <= 0.001) return float3(0.0, 0.0, 0.0);
 
-    float maxTrace = min(hitT, 200.0);
+    float maxTrace = min(hitT, 220.0);
     if (maxTrace < 2.0) return float3(0.0, 0.0, 0.0);
 
     const int STEPS = 10;
     float jitter = SpatiotemporalNoise(pixel, _FrameIndex, 3).x;
     float cosTheta = dot(rd, sunDir);
-    float phase = lerp(HenyeyGreenstein(cosTheta, 0.68), 0.25 / PI_VAL, 0.18);
+    // Dual-lobe phase function (Photon-inspired crisp forward shafts + soft ambient fill)
+    float phase = lerp(HenyeyGreenstein(cosTheta, 0.76), HenyeyGreenstein(cosTheta, 0.25), 0.30);
 
-    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
-    float3 sunColor = lerp(float3(1.2, 0.60, 0.30), float3(1.15, 1.08, 0.98), sunElev);
+    float3 sunColor = EvaluateSunColor(sunDir);
 
     float3 scatter = float3(0.0, 0.0, 0.0);
     float prevT = 0.0;
@@ -544,18 +778,18 @@ float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uin
         prevT = nextT;
 
         float3 p = ro + rd * tSample;
-        float heightDensity = 0.35 + 0.95 * saturate((-p.y + 8.0) / 110.0);
-        float vis = TraceVolumetricSunVis(p, sunDir);
+        float heightDensity = 0.35 + 0.95 * saturate((-p.y + 12.0) / 110.0);
+        float vis = TraceVolumetricSunVis(p, sunDir) * EvaluateCloudShadow(p, sunDir);
         float transmittance = exp(-tSample * _FogDensity * 1.2);
 
         scatter += sunColor * (vis * phase * heightDensity * transmittance * dt);
     }
 
-    return scatter * (_FogDensity * 1.15 * _VolumetricIntensity);
+    return scatter * (_FogDensity * 1.20 * _VolumetricIntensity);
 }
 
 // =========================================================================
-// Kernel 0: Primary Raymarch + Crisp Direct + High-Freq AO + 1spp GI
+// Kernel 0: Primary Raymarch + Photon-style Direct/GGX/CloudShadow + 1spp GI
 // =========================================================================
 [numthreads(8, 8, 1)]
 void CSRaymarch(uint3 id : SV_DispatchThreadID)
@@ -585,32 +819,52 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
 
     float3 hitPos = ro + rd * hitT;
     float3 sunDir = normalize(_SunDir.xyz);
-    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
-    // Strong, crisp direct sunlight in Linear space for bright whites and high contrast
-    float3 sunColor = lerp(float3(1.50, 0.82, 0.48), float3(1.60, 1.52, 1.40), sunElev);
+    float3 sunColor = EvaluateSunColor(sunDir);
 
     float3 albedo = EvaluateAlbedo(hitPos, hitNormal, hitCell, hitVoxel);
+    float edgeFactor = ComputeVoxelEdgeFactor(hitPos, hitNormal, hitVoxel);
+    float contactAO = ComputeHighFreqAO(hitPos, hitNormal);
 
-    // 1. Direct Sunlight with spike-free soft shadow
+    float3 viewDir = -rd;
     float ndotl = saturate(dot(hitNormal, sunDir));
+    float ndotv = max(dot(hitNormal, viewDir), 0.001);
+
     float shadow = 0.0;
     if (ndotl > 0.0)
     {
         float3 shadowOrigin = hitPos + hitNormal * (_VoxelSize * 0.55) + sunDir * (_VoxelSize * 0.15);
         shadow = TraceSoftShadow(shadowOrigin, sunDir, 220.0, _ShadowSharpness);
+        shadow *= EvaluateCloudShadow(hitPos, sunDir);
     }
 
-    float3 viewDir = -rd;
+    // Photon-inspired PBR response: Burley diffuse + GGX specular + subtle Fresnel sky reflection
+    float roughness = (_TerrainType == 0) ? 0.48 : 0.62;
     float3 halfVec = normalize(sunDir + viewDir);
     float ndoth = saturate(dot(hitNormal, halfVec));
-    float spec = pow(ndoth, 48.0) * 0.12 * ndotl * shadow;
+    float vdoth = saturate(dot(viewDir, halfVec));
 
-    float3 directIrradiance = sunColor * (ndotl * shadow + spec);
+    float fd90 = 0.5 + 2.0 * roughness * vdoth * vdoth;
+    float fl = pow(1.0 - ndotl, 5.0);
+    float fv = pow(1.0 - ndotv, 5.0);
+    float burleyDiff = (1.0 + (fd90 - 1.0) * fl) * (1.0 + (fd90 - 1.0) * fv);
 
-    // High-frequency local contact AO
-    float contactAO = ComputeHighFreqAO(hitPos, hitNormal);
+    float D = DistributionGGX(ndoth, roughness);
+    float G = GeometrySmithApprox(ndotv, ndotl, roughness);
+    float F = 0.04 + 0.96 * pow(1.0 - vdoth, 5.0);
+    float spec = (D * G * F) / max(4.0 * ndotv * ndotl, 0.05);
+    spec = min(spec, 1.5) * ndotl * shadow;
 
-    // 2. 1spp Diffuse GI (kept restrained & neutral-cool so shadows stay deep)
+    // Subtle directional edge sheen on near voxels
+    float edgeBoost = 1.0 + edgeFactor * (0.07 * ndotl * shadow + 0.03);
+
+    // Grazing-angle sky reflection (gives shadows crisp material presence without washing them out)
+    float3 reflDir = reflect(rd, hitNormal);
+    float skyFresnel = (0.03 + 0.20 * fv) * (1.0 - roughness * 0.55);
+    float3 skySpec = EvaluateAtmosphere(reflDir, sunDir, false, false) * (skyFresnel * contactAO * 0.42);
+
+    float3 directIrradiance = sunColor * (ndotl * shadow * burleyDiff * edgeBoost + spec * 0.85) + skySpec;
+
+    // 1spp Diffuse GI (sky visibility + 1-bounce sunlight bleed)
     float3 giIrradiance = float3(0.0, 0.0, 0.0);
     if (_EnableGI != 0)
     {
@@ -631,10 +885,11 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
             {
                 float dummyT;
                 bounceShadow = TraceSecondarySDF(bouncePos + bounceNormal * (_VoxelSize * 0.6), sunDir, 96.0, dummyT) ? 0.0 : 1.0;
+                bounceShadow *= EvaluateCloudShadow(bouncePos, sunDir);
             }
 
             float3 bounceSky = EvaluateGISky(bounceNormal, sunDir) * 0.45;
-            float3 bounceRadiance = bounceAlbedo * (sunColor * bounceNdotL * bounceShadow * 0.55 + bounceSky);
+            float3 bounceRadiance = bounceAlbedo * (sunColor * bounceNdotL * bounceShadow * 0.62 + bounceSky);
             giIrradiance = bounceRadiance * _GIIntensity;
         }
         else
@@ -649,6 +904,11 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
 
     float4 clipPos = mul(_GpuViewProj, float4(hitPos, 1.0));
     float deviceDepth = clipPos.z / clipPos.w;
+#if UNITY_REVERSED_Z
+    deviceDepth = clamp(deviceDepth, 1e-5, 1.0);
+#else
+    deviceDepth = clamp(deviceDepth, 0.0, 0.99999);
+#endif
 
     _DirectAOOut[id.xy] = float4(directIrradiance, contactAO);
     _RawGIOut[id.xy] = float4(giIrradiance, 1.0);
@@ -839,7 +1099,7 @@ void CSAtrous(uint3 id : SV_DispatchThreadID)
 }
 
 // =========================================================================
-// Kernel 3: Resolve in Linear HDR (No Double Tonemap -> Crisp Contrast)
+// Kernel 3: Resolve in Linear HDR with Directional Aerial Perspective
 // =========================================================================
 [numthreads(8, 8, 1)]
 void CSResolve(uint3 id : SV_DispatchThreadID)
@@ -864,7 +1124,7 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
         }
 
         float3 skyColor = EvaluateAtmosphere(rd, sunDir, true, true);
-        skyColor += ComputeVolumetricFog(ro, rd, 200.0, sunDir, id.xy) * 0.45;
+        skyColor += ComputeVolumetricFog(ro, rd, 220.0, sunDir, id.xy) * 0.45;
         _PreSharpColorOut[id.xy] = float4(max(skyColor, 0.0), 1.0);
         return;
     }
@@ -876,19 +1136,20 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
     float3 directLight = directAO.rgb;
     float contactAO = directAO.a;
 
-    // Direct stays bright & crisp; GI is grounded by high-freq contact AO
-    float3 totalIrradiance = directLight * lerp(0.85, 1.0, contactAO) + denoisedGI * contactAO;
+    float3 totalIrradiance = directLight * lerp(0.86, 1.0, contactAO) + denoisedGI * contactAO;
     float3 litColor = albedoData.rgb * totalIrradiance;
 
-    // Distance fog + abyssal depth fog
+    // Directional aerial perspective (warm Mie toward sun, cool Rayleigh away from sun)
     float distFog = 1.0 - exp(-hitT * _FogDensity);
     float abyssDepth = saturate((-hitPos.y - 28.0) / 110.0);
     float heightFog = abyssDepth * (1.0 - exp(-hitT * _FogDensity * 2.2)) * 0.48;
-    float fogFactor = saturate(max(distFog, heightFog));
+    float maxDistFade = smoothstep(_MaxDistance * 0.72, _MaxDistance * 0.98, hitT);
+    float fogFactor = saturate(max(max(distFog, heightFog), maxDistFade));
 
+    float cosTheta = dot(rd, sunDir);
     float3 skyHorizon = EvaluateAtmosphere(normalize(float3(rd.x, max(rd.y, 0.02), rd.z)), sunDir, false, false);
-    float3 abyssFogColor = float3(0.10, 0.16, 0.26);
-    float3 fogColor = lerp(skyHorizon, abyssFogColor, abyssDepth * 0.65);
+    float3 sunScatterTint = EvaluateSunColor(sunDir) * (pow(saturate(cosTheta), 4.0) * 0.25);
+    float3 fogColor = lerp(skyHorizon + sunScatterTint, _AbyssFogColor.rgb, abyssDepth * 0.65);
 
     float3 finalLinear = lerp(litColor, fogColor, fogFactor);
     finalLinear += ComputeVolumetricFog(ro, rd, hitT, sunDir, id.xy);
