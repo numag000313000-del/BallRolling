@@ -1,87 +1,105 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
 using TMPro;
-using System;
 using Unity.Cinemachine;
 
+[RequireComponent(typeof(Rigidbody), typeof(SphereCollider))]
 public class PlayerController : MonoBehaviour
 {
     private Rigidbody rb;
+    private SphereCollider sphereCollider;
     private Transform cameraTransform;
-    private Collider playerCollider;
 
     [Header("通常移動設定")]
-    [SerializeField]
-    private float moveSpeed = 200f; // 回転する力の強さ
+    [SerializeField] private float moveSpeed = 200f;
+    [SerializeField] private float airControlAcceleration = 12f;
 
     [Header("チャージ・ブレーキ設定")]
-    [SerializeField]
-    private float chargeRate = 150f;       // 右クリック長押しでパワーが溜まる速度
-    [SerializeField]
-    private float maxStoredPower = 400f;  // 溜められるパワーの最大値
-    [SerializeField]
-    private float brakeLinearDamping = 6.0f;   // ブレーキ中の直進抵抗（大きいほど急停止）
-    [SerializeField]
-    private float brakeAngularDamping = 6.0f;  // ブレーキ中の回転抵抗
+    [SerializeField] private float chargeRate = 180f;
+    [SerializeField] private float maxStoredPower = 200f;
+    [SerializeField] private float boostForceMultiplier = 25f;
+    [SerializeField] private float brakeLinearDamping = 3.2f;
+    [SerializeField] private float brakeAngularDamping = 3.2f;
+    [SerializeField] private float airBrakeLinearDamping = 2.0f;
+    [SerializeField] private float minGroundBoostUpY = 0.15f;
 
-    private float defaultLinearDamping;        // 通常時の直進抵抗（Startで自動取得）
-    private float defaultAngularDamping;       // 通常時の回転抵抗（Startで自動取得）
-    private float storedPower = 0f;            // 現在溜まっているパワー
+    [Header("エネルギー設定（空中ブースト用燃料）")]
+    [SerializeField] private float maxEnergy = 200f;
+    [SerializeField] private float idleEnergyGainRate = 30f;
+    [SerializeField] private float groundEnergyGainRate = 80f;
+    [SerializeField] private float brakeEnergyGainRate = 120f;
+    [SerializeField] private float minBrakeRegenSpeed = 1.5f;
 
-    [Header("高速時の速度抑制設定（時間非依存）")]
-    [SerializeField]
-    private float maxNormalSpeed = 25.0f;       // 抑制がかかる基準速度
-    [SerializeField]
-    private float speedDeceleration = 15.0f;
-
-    [Header("速度抑制設定")]
-    [SerializeField]
-    private float dampFactor = 0.99f;
+    [Header("動的最高速度・速度抑制設定")]
+    [SerializeField] private float baseMaxSpeed = 25.0f;         // 初期の最大速度
+    [SerializeField] private float absoluteMaxSpeed = 80.0f;     // 転がり続けたときの最終上限
+    [SerializeField] private float maxSpeedGrowthRate = 4.0f;    // 転がり継続時の1秒あたり上限上昇量
+    [SerializeField] private float maxSpeedDecayRate = 12.0f;    // 減速・停止時の上限戻り速度
+    [SerializeField] private float growthSpeedRatio = 0.75f;     // 現在上限のこの割合以上で転がると上限が伸びる
+    [SerializeField] private float speedDeceleration = 20.0f;
+    [SerializeField] private float boostGraceDuration = 1.0f;
 
     [Header("ジャンプ設定")]
-    [SerializeField]
-    private float jumpPower = 500f;        // ジャンプの勢い（高さ）
+    [SerializeField] private float jumpPower = 500f;
 
     [Header("UI設定")]
-    [SerializeField]
-    private TextMeshProUGUI powerText;
+    [SerializeField] private TextMeshProUGUI powerText;
 
     [Header("接地判定設定")]
-    [SerializeField]
-    private LayerMask groundLayer;
-    [SerializeField]
-    private float groundCheckRadius = 0.55f;
+    [SerializeField] private LayerMask groundLayer;
+    [SerializeField] private float minGroundNormalY = 0.35f;
+    [SerializeField] private float groundCheckMargin = 0.15f;
+    [SerializeField] private float coyoteTime = 0.15f;
 
     [Header("FOV（視野角）動的制御")]
-    [SerializeField]
-    private CinemachineCamera freeLookCamera;
-    [SerializeField]
-    private float defaultFOV = 60f;
-    [SerializeField]
-    private float maxFOV = 120f;
-    [SerializeField]
-    private float speedThreshold = 25f;
-    [SerializeField]
-    private float fovSensitivity = 1.6f;
-    [SerializeField]
-    private float fovSmoothSpeed = 5f;
+    [SerializeField] private CinemachineCamera freeLookCamera;
+    [SerializeField] private float defaultFOV = 60f;
+    [SerializeField] private float maxFOV = 100f;
+    [SerializeField] private float speedThreshold = 25f;
+    [SerializeField] private float fovSensitivity = 1.6f;
+    [SerializeField] private float fovSmoothSpeed = 5f;
+
+    private float defaultLinearDamping;
+    private float defaultAngularDamping;
+    private float storedPower = 0f;
+    private float currentEnergy = 0f;
+    private float currentMaxSpeed = 25.0f;
+    private float boostGraceTimer = 0f;
+    private float coyoteTimer = 0f;
+
+    private bool moveInputHeld;
+    private bool chargeInputHeld;
+    private bool releaseBoostRequested;
+    private bool jumpRequested;
+
+    private bool isGrounded;
+    private bool effectivelyGrounded;
+    private Vector3 groundNormal = Vector3.up;
+    private bool groundContactBuffer;
+    private Vector3 groundNormalSum;
+    private int groundContactCount;
+    private string statusLabel = "READY";
 
     void Start()
     {
         rb = GetComponent<Rigidbody>();
-        playerCollider = GetComponent<Collider>();
+        sphereCollider = GetComponent<SphereCollider>();
 
-        // Rigidbodyに初期設定されているDamping値を退避保持
+        currentMaxSpeed = baseMaxSpeed;
+
+        // 絶対最高速度に到達できるよう、球体半径から必要な角速度上限を余裕を持って設定
+        float worldRadius = Mathf.Max(0.1f, sphereCollider.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y, transform.lossyScale.z));
+        rb.maxAngularVelocity = Mathf.Max(50f, (absoluteMaxSpeed / worldRadius) * 1.25f);
+
         defaultLinearDamping = rb.linearDamping;
         defaultAngularDamping = rb.angularDamping;
+        currentEnergy = maxEnergy;
 
-        // メインカメラのTransformを取得
         if (Camera.main != null)
         {
             cameraTransform = Camera.main.transform;
         }
 
-        // 初期FOVを設定
         if (freeLookCamera != null)
         {
             LensSettings lens = freeLookCamera.Lens;
@@ -90,36 +108,152 @@ public class PlayerController : MonoBehaviour
         }
     }
 
-    void FixedUpdate()
+    void Update()
     {
-        // 1. 通常移動
-        if (Mouse.current != null && Mouse.current.leftButton.isPressed)
+        if (Mouse.current != null)
         {
-            if (cameraTransform != null)
-            {
-                Vector3 camForward = cameraTransform.forward;
-                camForward.y = 0f;
-                camForward.Normalize();
+            moveInputHeld = Mouse.current.leftButton.isPressed;
+            chargeInputHeld = Mouse.current.rightButton.isPressed;
 
-                Vector3 torqueDirection = Vector3.Cross(Vector3.up, camForward);
-                rb.AddTorque(torqueDirection * moveSpeed, ForceMode.Acceleration);
+            if (Mouse.current.rightButton.wasReleasedThisFrame)
+            {
+                releaseBoostRequested = true;
             }
         }
 
-        // 水平方向の速度を計算
+        if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
+        {
+            jumpRequested = true;
+        }
+
+        float currentSpeed = rb.linearVelocity.magnitude;
+        UpdateDynamicFOV(currentSpeed);
+
+        if (powerText != null)
+        {
+            powerText.text = string.Format(
+                "[{0}] {1}\nEnergy: {2:0}/{3:0}  Charge: {4:0}/{5:0}  Speed: {6:F1} (Max: {7:F1})",
+                effectivelyGrounded ? "GND" : "AIR",
+                statusLabel,
+                currentEnergy,
+                maxEnergy,
+                storedPower,
+                maxStoredPower,
+                currentSpeed,
+                currentMaxSpeed
+            );
+        }
+    }
+
+    void FixedUpdate()
+    {
+        UpdateGroundState();
+
+        if (boostGraceTimer > 0f)
+        {
+            boostGraceTimer -= Time.fixedDeltaTime;
+        }
+
         Vector3 horizontalVel = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
         float currentHorizontalSpeed = horizontalVel.magnitude;
 
-        // 2. チャージ・ブレーキ
-        if (Mouse.current != null && Mouse.current.rightButton.isPressed)
+        // 1. 通常移動
+        if (moveInputHeld && cameraTransform != null)
         {
-            rb.linearDamping = brakeLinearDamping;
-            rb.angularDamping = brakeAngularDamping;
-
-            if (currentHorizontalSpeed > 3.5f)
+            Vector3 camForward = cameraTransform.forward;
+            camForward.y = 0f;
+            if (camForward.sqrMagnitude > 0.0001f)
             {
-                storedPower += chargeRate * Time.fixedDeltaTime;
-                storedPower = Mathf.Min(storedPower, maxStoredPower);
+                camForward.Normalize();
+                if (effectivelyGrounded)
+                {
+                    Vector3 torqueDirection = Vector3.Cross(Vector3.up, camForward);
+                    rb.AddTorque(torqueDirection * moveSpeed, ForceMode.Acceleration);
+                }
+                else
+                {
+                    rb.AddForce(camForward * airControlAcceleration, ForceMode.Acceleration);
+                }
+            }
+        }
+
+        // 2. 動的最高速度の更新（転がり継続で上昇、減速・ブレーキで緩やかに戻る）
+        bool isRollingFast = effectivelyGrounded
+            && moveInputHeld
+            && !chargeInputHeld
+            && currentHorizontalSpeed >= currentMaxSpeed * growthSpeedRatio;
+
+        if (isRollingFast)
+        {
+            currentMaxSpeed = Mathf.Min(
+                absoluteMaxSpeed,
+                currentMaxSpeed + maxSpeedGrowthRate * Time.fixedDeltaTime
+            );
+        }
+        else if (effectivelyGrounded)
+        {
+            float targetCap = Mathf.Clamp(currentHorizontalSpeed, baseMaxSpeed, absoluteMaxSpeed);
+            if (currentMaxSpeed > targetCap)
+            {
+                currentMaxSpeed = Mathf.MoveTowards(
+                    currentMaxSpeed,
+                    targetCap,
+                    maxSpeedDecayRate * Time.fixedDeltaTime
+                );
+            }
+        }
+
+        // 3. 地上エネルギー回復
+        statusLabel = effectivelyGrounded ? "GROUND" : "AIR";
+        if (effectivelyGrounded && currentEnergy < maxEnergy)
+        {
+            float speedRatio = Mathf.Clamp01(currentHorizontalSpeed / baseMaxSpeed);
+            float gain = idleEnergyGainRate + groundEnergyGainRate * speedRatio;
+            currentEnergy = Mathf.Min(maxEnergy, currentEnergy + gain * Time.fixedDeltaTime);
+            statusLabel = speedRatio > 0.1f ? "ROLL REGEN" : "IDLE REGEN";
+        }
+
+        // 4. チャージ・ブレーキ
+        if (chargeInputHeld)
+        {
+            if (effectivelyGrounded)
+            {
+                rb.linearDamping = brakeLinearDamping;
+                rb.angularDamping = brakeAngularDamping;
+
+                storedPower = Mathf.Min(storedPower + chargeRate * Time.fixedDeltaTime, maxStoredPower);
+
+                if (currentHorizontalSpeed > minBrakeRegenSpeed)
+                {
+                    currentEnergy = Mathf.Min(currentEnergy + brakeEnergyGainRate * Time.fixedDeltaTime, maxEnergy);
+                    statusLabel = "BRAKE CHARGE + REGEN";
+                }
+                else
+                {
+                    statusLabel = "BRAKE CHARGE";
+                }
+            }
+            else
+            {
+                rb.linearDamping = airBrakeLinearDamping;
+                rb.angularDamping = defaultAngularDamping;
+
+                if (storedPower >= maxStoredPower)
+                {
+                    statusLabel = "CHARGE MAX";
+                }
+                else if (currentEnergy > 0f)
+                {
+                    float needed = maxStoredPower - storedPower;
+                    float transfer = Mathf.Min(chargeRate * Time.fixedDeltaTime, currentEnergy, needed);
+                    storedPower += transfer;
+                    currentEnergy -= transfer;
+                    statusLabel = "AIR CHARGE (-ENERGY)";
+                }
+                else
+                {
+                    statusLabel = "NO ENERGY (LAND TO REGEN)";
+                }
             }
         }
         else
@@ -128,58 +262,120 @@ public class PlayerController : MonoBehaviour
             rb.angularDamping = defaultAngularDamping;
         }
 
-        // --- 今回の追加部分：下り坂判定 ---
-        // Y軸の速度がマイナス（-0.1f以下）かつ接地している場合は「下り坂を転がっている」とみなす
-        bool isRollingDownhill = IsGrounded() && rb.linearVelocity.y < -0.1f;
-
-        // 3. 高速時の速度抑制（フレームレート非依存）
-        // 下り坂のとき（isRollingDownhillがTrue）は、この抑制処理を無視（スキップ）して加速させる
-        if (currentHorizontalSpeed > maxNormalSpeed && !isRollingDownhill)
+        // 5. ブースト解放
+        if (releaseBoostRequested)
         {
-            // Time.fixedDeltaTime を掛けて毎秒 speedDeceleration ずつ目標速度へ戻す
+            releaseBoostRequested = false;
+
+            if (storedPower > 0f && cameraTransform != null)
+            {
+                Vector3 boostDir = cameraTransform.forward;
+                if (effectivelyGrounded)
+                {
+                    boostDir.y = Mathf.Max(boostDir.y, minGroundBoostUpY);
+                }
+                boostDir.Normalize();
+
+                if (boostDir.y > 0.05f && rb.linearVelocity.y < 0f)
+                {
+                    rb.linearVelocity = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
+                }
+
+                rb.AddForce(boostDir * (storedPower * boostForceMultiplier), ForceMode.Impulse);
+                storedPower = 0f;
+                boostGraceTimer = boostGraceDuration;
+                coyoteTimer = 0f;
+                effectivelyGrounded = false;
+            }
+        }
+
+        // 6. ジャンプ
+        if (jumpRequested)
+        {
+            jumpRequested = false;
+            if (effectivelyGrounded)
+            {
+                rb.AddForce(Vector3.up * jumpPower, ForceMode.Impulse);
+                coyoteTimer = 0f;
+                effectivelyGrounded = false;
+            }
+        }
+
+        // 7. 速度抑制（動的上限 currentMaxSpeed を基準にする）
+        bool isRollingDownhill = isGrounded && rb.linearVelocity.y < -0.1f && groundNormal.y < 0.99f;
+        if (isGrounded && !isRollingDownhill && boostGraceTimer <= 0f && currentHorizontalSpeed > currentMaxSpeed)
+        {
             float controlledSpeed = Mathf.MoveTowards(
                 currentHorizontalSpeed,
-                maxNormalSpeed,
+                currentMaxSpeed,
                 speedDeceleration * Time.fixedDeltaTime
             );
 
             horizontalVel = horizontalVel.normalized * controlledSpeed;
-
-            // Y軸（ジャンプや落下）の物理速度を殺さずに水平速度だけ上書き
             rb.linearVelocity = new Vector3(horizontalVel.x, rb.linearVelocity.y, horizontalVel.z);
         }
     }
 
-    void Update()
-    {
-        // 3. 右クリックを「離した瞬間」に、溜まったパワーで一気にダッシュ
-        if (Mouse.current != null && Mouse.current.rightButton.wasReleasedThisFrame)
-        {
-            if (storedPower > 0f && cameraTransform != null)
-            {
-                Vector3 camForward = cameraTransform.forward;
-                camForward.y *= 0.5f;
-                camForward.Normalize();
+    private void OnCollisionEnter(Collision collision) => AccumulateGroundContacts(collision);
+    private void OnCollisionStay(Collision collision) => AccumulateGroundContacts(collision);
 
-                rb.AddForce(camForward * storedPower * 25, ForceMode.Impulse);
-                storedPower = 0f;
+    private void AccumulateGroundContacts(Collision collision)
+    {
+        if (((1 << collision.gameObject.layer) & groundLayer.value) == 0) return;
+
+        int count = collision.contactCount;
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 normal = collision.GetContact(i).normal;
+            if (normal.y >= minGroundNormalY)
+            {
+                groundContactBuffer = true;
+                groundNormalSum += normal;
+                groundContactCount++;
+            }
+        }
+    }
+
+    private void UpdateGroundState()
+    {
+        if (groundContactBuffer)
+        {
+            isGrounded = true;
+            groundNormal = (groundNormalSum / groundContactCount).normalized;
+        }
+        else
+        {
+            float radius = sphereCollider.radius * Mathf.Max(transform.lossyScale.x, transform.lossyScale.y, transform.lossyScale.z);
+            float castRadius = radius * 0.85f;
+            float castDistance = (radius - castRadius) + groundCheckMargin;
+
+            if (Physics.SphereCast(transform.position, castRadius, Vector3.down, out RaycastHit hit, castDistance, groundLayer, QueryTriggerInteraction.Ignore)
+                && hit.normal.y >= minGroundNormalY)
+            {
+                isGrounded = true;
+                groundNormal = hit.normal;
+            }
+            else
+            {
+                isGrounded = false;
+                groundNormal = Vector3.up;
             }
         }
 
-        // 4. ジャンプ処理
-        if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame && IsGrounded())
+        if (isGrounded)
         {
-            rb.AddForce(Vector3.up * jumpPower, ForceMode.Impulse);
+            coyoteTimer = coyoteTime;
+        }
+        else if (coyoteTimer > 0f)
+        {
+            coyoteTimer -= Time.fixedDeltaTime;
         }
 
-        float currentSpeed = rb.linearVelocity.magnitude;
-        float currentSpeed2 = rb.angularVelocity.magnitude;
-        UpdateDynamicFOV(currentSpeed);
+        effectivelyGrounded = isGrounded || coyoteTimer > 0f;
 
-        if (powerText != null)
-        {
-            powerText.text = "Power: " + Mathf.FloorToInt(storedPower * 25).ToString() + " linearSpeed: " + currentSpeed.ToString("F1") + " angularSpeed: " + currentSpeed2.ToString("F1");
-        }
+        groundContactBuffer = false;
+        groundNormalSum = Vector3.zero;
+        groundContactCount = 0;
     }
 
     private void UpdateDynamicFOV(float currentSpeed)
@@ -187,26 +383,14 @@ public class PlayerController : MonoBehaviour
         if (freeLookCamera == null) return;
 
         float targetFOV = defaultFOV;
-
         if (currentSpeed > speedThreshold)
         {
             float speedExcess = currentSpeed - speedThreshold;
-            targetFOV = defaultFOV + (speedExcess * fovSensitivity);
-            targetFOV = Mathf.Min(targetFOV, maxFOV);
+            targetFOV = Mathf.Min(defaultFOV + (speedExcess * fovSensitivity), maxFOV);
         }
 
         LensSettings lens = freeLookCamera.Lens;
-        lens.FieldOfView = Mathf.Lerp(
-          lens.FieldOfView,
-          targetFOV,
-          Time.deltaTime * fovSmoothSpeed
-        );
+        lens.FieldOfView = Mathf.Lerp(lens.FieldOfView, targetFOV, Time.deltaTime * fovSmoothSpeed);
         freeLookCamera.Lens = lens;
-    }
-
-    private bool IsGrounded()
-    {
-        Vector3 checkPosition = transform.position - new Vector3(0, playerCollider.bounds.extents.y, 0);
-        return Physics.CheckSphere(checkPosition, groundCheckRadius, groundLayer);
     }
 }

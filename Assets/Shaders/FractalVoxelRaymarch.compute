@@ -1,0 +1,948 @@
+#pragma kernel CSRaymarch
+#pragma kernel CSTemporal
+#pragma kernel CSAtrous
+#pragma kernel CSResolve
+#pragma kernel CSCAS
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+// Pass 1 outputs (Raymarch)
+RWTexture2D<float4> _DirectAOOut;    // rgb: crisp direct lighting, a: high-freq AO
+RWTexture2D<float4> _RawGIOut;       // rgb: 1spp GI irradiance, a: 1.0
+RWTexture2D<float4> _AlbedoOut;      // rgb: albedo, a: hitT (<= 0 for sky)
+RWTexture2D<float4> _NormalDepthOut; // rgb: world normal, a: hitT
+RWTexture2D<float>  _ResultDepthOut; // r: device depth
+
+// Pass 2 I/O (Temporal Reprojection - GI only)
+Texture2D<float4>   _RawGIIn;
+Texture2D<float4>   _NormalDepthIn;
+Texture2D<float4>   _PrevHistoryIn;
+Texture2D<float4>   _PrevNormalDepthIn;
+RWTexture2D<float4> _HistoryOut;
+
+// Pass 3 I/O (A-Trous Wavelet Filter - GI only)
+Texture2D<float4>   _FilterIn;
+RWTexture2D<float4> _FilterOut;
+
+// Pass 4 I/O (Resolve: Linear HDR output for URP)
+Texture2D<float4>   _DirectAOIn;
+Texture2D<float4>   _AlbedoIn;
+RWTexture2D<float4> _PreSharpColorOut;
+
+// Pass 5 I/O (HDR-safe Contrast Adaptive Sharpening)
+Texture2D<float4>   _PreSharpColorIn;
+RWTexture2D<float4> _ResultColorOut;
+
+float4x4 _GpuViewProj;
+float4x4 _InvViewProj;
+float4x4 _PrevViewProj;
+float4x4 _PrevInvViewProj;
+float4   _ScreenSize; // x: width, y: height, z: 1/width, w: 1/height
+float4   _SunDir;
+
+float _VoxelSize;
+float _MaxDistance;
+float _LodDistance;
+int   _FractalIterations;
+int   _FrameIndex;
+int   _ResetHistory;
+int   _EnableGI;
+float _GIIntensity;
+float _TemporalBlend;
+float _FogDensity;
+float _VolumetricIntensity;
+float _ShadowSharpness;
+float _SharpenStrength;
+int   _RenderSky;
+float _TimeSec;
+int   _StepSize;
+
+static const float CELL_SIZE = 128.0;
+static const float HALF_CELL = 64.0;
+static const float PI_VAL = 3.14159265;
+
+#if UNITY_REVERSED_Z
+static const float FAR_DEVICE_DEPTH = 0.0;
+#else
+static const float FAR_DEVICE_DEPTH = 1.0;
+#endif
+
+float LuminanceRGB(float3 c)
+{
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+float RepeatCentered(float v, float period)
+{
+    float halfP = period * 0.5;
+    float t = v + halfP;
+    return t - period * floor(t / period) - halfP;
+}
+
+float sdBox(float3 p, float3 b)
+{
+    float3 q = abs(p) - b;
+    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+
+// Analytical Fractal SDF (exact match with FractalField.cs)
+float FractalSDF(float3 worldPos)
+{
+    float floorDist = worldPos.y + CELL_SIZE;
+
+    float3 p;
+    p.x = RepeatCentered(worldPos.x + 32.0, CELL_SIZE);
+    p.z = RepeatCentered(worldPos.z + 32.0, CELL_SIZE);
+    p.y = worldPos.y + HALF_CELL;
+
+    float3 q = p / HALF_CELL;
+    float d = sdBox(q, float3(1.0, 1.0, 1.0));
+
+    float s = 1.0;
+    [loop]
+    for (int m = 0; m < _FractalIterations; m++)
+    {
+        float3 a = abs(q * s);
+        a = 1.0 - abs(a - 2.0 * floor(a * 0.5) - 1.0);
+
+        s *= 3.0;
+        float3 r = abs(1.0 - 3.0 * a);
+        float da = max(r.x, r.y);
+        float db = max(r.y, r.z);
+        float dc = max(r.z, r.x);
+        float c = (min(da, min(db, dc)) - 1.0) / s;
+        d = max(d, c);
+    }
+
+    float mengerDist = d * HALF_CELL;
+    return min(mengerDist, floorDist);
+}
+
+float3 CalcSDFNormal(float3 p, float eps)
+{
+    float2 e = float2(eps, -eps);
+    return normalize(
+        e.xyy * FractalSDF(p + e.xyy) +
+        e.yyx * FractalSDF(p + e.yyx) +
+        e.yxy * FractalSDF(p + e.yxy) +
+        e.xxx * FractalSDF(p + e.xxx)
+    );
+}
+
+bool IsVoxelSolid(int3 cell, float voxelSize)
+{
+    float3 center = (float3(cell) + 0.5) * voxelSize;
+    return FractalSDF(center) <= 0.0;
+}
+
+float IGN(float2 p)
+{
+    return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+}
+
+float2 SpatiotemporalNoise(uint2 pixel, int frame, int salt)
+{
+    float2 p = float2(pixel) + float2(salt * 17.3, salt * 31.7);
+    float f = float(frame & 1023);
+    float n1 = IGN(p + float2(f * 5.588238, f * 3.141592));
+    float n2 = IGN(p.yx + float2(f * 2.718281, f * 6.283185) + 19.19);
+    float r1 = frac(n1 + f * 0.7548776662);
+    float r2 = frac(n2 + f * 0.5698402909);
+    return float2(r1, r2);
+}
+
+float Hash21(float2 p)
+{
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+
+float ValueNoise2D(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(i);
+    float b = Hash21(i + float2(1.0, 0.0));
+    float c = Hash21(i + float2(0.0, 1.0));
+    float d = Hash21(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+float CloudFBM(float2 p)
+{
+    float v = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 4; i++)
+    {
+        v += amp * ValueNoise2D(p);
+        p = p * 2.07 + float2(13.1, 7.7);
+        amp *= 0.5;
+    }
+    return v;
+}
+
+void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b)
+{
+    float3 up = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    t = normalize(cross(up, n));
+    b = cross(n, t);
+}
+
+float3 SampleCosineHemisphere(float3 n, float2 u)
+{
+    float r = sqrt(saturate(u.x));
+    float phi = 2.0 * PI_VAL * u.y;
+    float x = r * cos(phi);
+    float y = r * sin(phi);
+    float z = sqrt(max(0.0, 1.0 - u.x));
+
+    float3 t, b;
+    BuildOrthonormalBasis(n, t, b);
+    return normalize(t * x + b * y + n * z);
+}
+
+float HenyeyGreenstein(float cosTheta, float g)
+{
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - g2) / (4.0 * PI_VAL * pow(denom, 1.5));
+}
+
+// Clear atmospheric sky in Linear space
+float3 EvaluateAtmosphere(float3 dir, float3 sunDir, bool includeSunDisk, bool includeClouds)
+{
+    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
+    float cosTheta = dot(dir, sunDir);
+
+    float3 zenithDay   = float3(0.10, 0.28, 0.68);
+    float3 horizonDay  = float3(0.55, 0.72, 0.88);
+    float3 zenithDusk  = float3(0.06, 0.10, 0.26);
+    float3 horizonDusk = float3(0.82, 0.45, 0.26);
+
+    float3 zenith  = lerp(zenithDusk, zenithDay, sunElev);
+    float3 horizon = lerp(horizonDusk, horizonDay, sunElev);
+    float3 ground  = float3(0.08, 0.11, 0.17);
+
+    float3 sky;
+    if (dir.y >= 0.0)
+    {
+        float h = pow(1.0 - saturate(dir.y), 2.8);
+        sky = lerp(zenith, horizon, h);
+    }
+    else
+    {
+        sky = lerp(horizon * 0.45, ground, saturate(-dir.y * 2.5));
+    }
+
+    float mie = HenyeyGreenstein(cosTheta, 0.76);
+    float3 sunTint = lerp(float3(1.25, 0.60, 0.28), float3(1.10, 1.02, 0.92), sunElev);
+    sky += sunTint * mie * 0.24;
+
+    if (includeClouds && dir.y > 0.02)
+    {
+        float2 cloudUV = (dir.xz / (dir.y + 0.14)) * 0.65 + float2(_TimeSec * 0.004, _TimeSec * 0.002);
+        float c1 = CloudFBM(cloudUV);
+        float c2 = CloudFBM(cloudUV * 2.3 + float2(4.2, -2.7));
+        float density = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+        float horizonFade = smoothstep(0.02, 0.22, dir.y);
+        density *= horizonFade * 0.82;
+
+        float2 sunOffset = sunDir.xz * 0.12;
+        float shadowSample = CloudFBM(cloudUV + sunOffset);
+        float cloudLit = saturate(1.0 - (shadowSample - c1) * 2.6);
+
+        float3 cloudDark = lerp(zenith * 0.55, horizon * 0.68, 0.45);
+        float3 cloudBright = sunTint * (1.10 + mie * 0.30);
+        float3 cloudColor = lerp(cloudDark, cloudBright, cloudLit * 0.75 + 0.25);
+
+        sky = lerp(sky, cloudColor, density);
+    }
+
+    if (includeSunDisk)
+    {
+        float disk = smoothstep(0.9991, 0.9997, cosTheta);
+        sky += sunTint * disk * 4.5;
+    }
+
+    return sky;
+}
+
+// Neutralized sky irradiance for natural shadow tint (avoids neon-blue shadows)
+float3 EvaluateGISky(float3 dir, float3 sunDir)
+{
+    float3 sky = EvaluateAtmosphere(dir, sunDir, false, false);
+    float luma = LuminanceRGB(sky);
+    float3 muted = lerp(float3(luma, luma, luma), sky, 0.35);
+    return muted * 0.36;
+}
+
+float3 EvaluateAlbedo(float3 worldPos, float3 normal, int3 cell, bool isVoxel)
+{
+    float heightFactor = saturate((worldPos.y + CELL_SIZE) / CELL_SIZE);
+    float3 baseColor = lerp(float3(0.28, 0.33, 0.40), float3(0.84, 0.85, 0.87), heightFactor);
+
+    if (isVoxel)
+    {
+        float checker = (((cell.x + cell.y + cell.z) & 1) != 0) ? 0.96 : 1.04;
+        baseColor *= checker;
+    }
+
+    return baseColor;
+}
+
+void GetPrimaryRay(uint2 pixel, float4x4 invViewProj, out float3 ro, out float3 rd)
+{
+    float2 uv = (float2(pixel) + 0.5) * _ScreenSize.zw;
+    float2 ndc = uv * 2.0 - 1.0;
+
+    float4 nearWS = mul(invViewProj, float4(ndc.x, ndc.y, -1.0, 1.0));
+    float4 midWS  = mul(invViewProj, float4(ndc.x, ndc.y,  0.0, 1.0));
+    ro = nearWS.xyz / nearWS.w;
+    rd = normalize(midWS.xyz / midWS.w - ro);
+}
+
+bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lodDist,
+                  out float hitT, out float3 hitNormal, out int3 hitCell, out bool hitVoxel)
+{
+    hitT = 0.0;
+    hitNormal = float3(0.0, 1.0, 0.0);
+    hitCell = int3(0, 0, 0);
+    hitVoxel = true;
+
+    float t = 0.0;
+    float enterBand = voxelSize * 2.2;
+    float exitBand  = voxelSize * 3.8;
+
+    float3 safeRd = float3(
+        abs(rd.x) < 1e-6 ? (rd.x >= 0.0 ? 1e-6 : -1e-6) : rd.x,
+        abs(rd.y) < 1e-6 ? (rd.y >= 0.0 ? 1e-6 : -1e-6) : rd.y,
+        abs(rd.z) < 1e-6 ? (rd.z >= 0.0 ? 1e-6 : -1e-6) : rd.z
+    );
+    float3 invRd = 1.0 / safeRd;
+
+    int3 stepDir = int3(
+        rd.x >= 0.0 ? 1 : -1,
+        rd.y >= 0.0 ? 1 : -1,
+        rd.z >= 0.0 ? 1 : -1
+    );
+    float3 stepOffset = float3(
+        stepDir.x > 0 ? 1.0 : 0.0,
+        stepDir.y > 0 ? 1.0 : 0.0,
+        stepDir.z > 0 ? 1.0 : 0.0
+    );
+    float3 tDelta = abs(voxelSize * invRd);
+
+    [loop]
+    for (int iter = 0; iter < 128; iter++)
+    {
+        if (t >= maxDist) return false;
+
+        float3 pos = ro + rd * t;
+        float dist = FractalSDF(pos);
+
+        if (t >= lodDist)
+        {
+            float eps = max(voxelSize * 0.5, t * 0.0022);
+            if (dist <= eps)
+            {
+                hitT = t;
+                hitNormal = CalcSDFNormal(pos, eps * 1.5);
+                hitCell = int3(floor(pos / voxelSize));
+                hitVoxel = false;
+                return true;
+            }
+            t += max(dist * 0.95, eps);
+            continue;
+        }
+
+        if (dist > enterBand)
+        {
+            t += max(dist - voxelSize * 0.9, voxelSize * 0.5);
+            continue;
+        }
+
+        int3 cell = int3(floor(pos / voxelSize));
+        float3 nextBoundary = (float3(cell) + stepOffset) * voxelSize;
+        float3 tMax = (nextBoundary - pos) * invRd;
+
+        if (IsVoxelSolid(cell, voxelSize))
+        {
+            hitT = t;
+            hitCell = cell;
+            hitNormal = -rd;
+            hitVoxel = true;
+            return true;
+        }
+
+        float localT = 0.0;
+        [loop]
+        for (int ddaStep = 0; ddaStep < 64; ddaStep++)
+        {
+            float3 n = float3(0.0, 0.0, 0.0);
+            if (tMax.x < tMax.y)
+            {
+                if (tMax.x < tMax.z)
+                {
+                    localT = tMax.x;
+                    tMax.x += tDelta.x;
+                    cell.x += stepDir.x;
+                    n.x = -float(stepDir.x);
+                }
+                else
+                {
+                    localT = tMax.z;
+                    tMax.z += tDelta.z;
+                    cell.z += stepDir.z;
+                    n.z = -float(stepDir.z);
+                }
+            }
+            else
+            {
+                if (tMax.y < tMax.z)
+                {
+                    localT = tMax.y;
+                    tMax.y += tDelta.y;
+                    cell.y += stepDir.y;
+                    n.y = -float(stepDir.y);
+                }
+                else
+                {
+                    localT = tMax.z;
+                    tMax.z += tDelta.z;
+                    cell.z += stepDir.z;
+                    n.z = -float(stepDir.z);
+                }
+            }
+
+            if (t + localT >= maxDist) return false;
+
+            float3 center = (float3(cell) + 0.5) * voxelSize;
+            float cellDist = FractalSDF(center);
+
+            if (cellDist <= 0.0)
+            {
+                hitT = t + localT;
+                hitNormal = n;
+                hitCell = cell;
+                hitVoxel = true;
+                return true;
+            }
+
+            if (cellDist > exitBand || t + localT >= lodDist)
+            {
+                t += localT + voxelSize * 0.1;
+                break;
+            }
+
+            if (ddaStep == 63)
+            {
+                t += localT + voxelSize * 0.1;
+            }
+        }
+    }
+
+    return false;
+}
+
+// Artifact-free soft shadow (no y = h*h/(2*ph) instability on fractal corners)
+float TraceSoftShadow(float3 ro, float3 rd, float maxDist, float k)
+{
+    float res = 1.0;
+    float t = 0.05;
+
+    [loop]
+    for (int i = 0; i < 48; i++)
+    {
+        if (t >= maxDist) break;
+        float h = FractalSDF(ro + rd * t);
+        if (h < 0.008) return 0.0;
+
+        res = min(res, k * h / t);
+        t += clamp(h * 0.85, 0.04, 12.0);
+    }
+    return smoothstep(0.0, 1.0, saturate(res));
+}
+
+// Local high-frequency contact AO for crisp depth in corners and crevices
+float ComputeHighFreqAO(float3 pos, float3 normal)
+{
+    float occ = 0.0;
+    float weight = 1.0;
+    for (int i = 1; i <= 5; i++)
+    {
+        float h = _VoxelSize * (0.6 * float(i) * float(i) * 0.5 + 0.5);
+        float d = FractalSDF(pos + normal * h);
+        occ += max(0.0, h - d) * weight / h;
+        weight *= 0.58;
+    }
+    return clamp(1.0 - occ * 0.48, 0.28, 1.0);
+}
+
+bool TraceSecondarySDF(float3 ro, float3 rd, float maxDist, out float hitT)
+{
+    hitT = 0.0;
+    float t = _VoxelSize * 0.8;
+    [loop]
+    for (int i = 0; i < 28; i++)
+    {
+        if (t >= maxDist) return false;
+        float d = FractalSDF(ro + rd * t);
+        if (d < max(0.05, t * 0.01))
+        {
+            hitT = t;
+            return true;
+        }
+        t += max(d * 0.9, _VoxelSize * 0.5);
+    }
+    return false;
+}
+
+float TraceVolumetricSunVis(float3 p, float3 sunDir)
+{
+    float t = 1.5;
+    float vis = 1.0;
+    [loop]
+    for (int i = 0; i < 14; i++)
+    {
+        float d = FractalSDF(p + sunDir * t);
+        if (d < 0.05) return 0.0;
+        vis = min(vis, saturate(d / (0.18 * t)));
+        t += clamp(d * 1.15, 2.5, 26.0);
+        if (t > 160.0) break;
+    }
+    return vis;
+}
+
+float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uint2 pixel)
+{
+    if (_VolumetricIntensity <= 0.001) return float3(0.0, 0.0, 0.0);
+
+    float maxTrace = min(hitT, 200.0);
+    if (maxTrace < 2.0) return float3(0.0, 0.0, 0.0);
+
+    const int STEPS = 10;
+    float jitter = SpatiotemporalNoise(pixel, _FrameIndex, 3).x;
+    float cosTheta = dot(rd, sunDir);
+    float phase = lerp(HenyeyGreenstein(cosTheta, 0.68), 0.25 / PI_VAL, 0.18);
+
+    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
+    float3 sunColor = lerp(float3(1.2, 0.60, 0.30), float3(1.15, 1.08, 0.98), sunElev);
+
+    float3 scatter = float3(0.0, 0.0, 0.0);
+    float prevT = 0.0;
+
+    [loop]
+    for (int i = 0; i < STEPS; i++)
+    {
+        float u0 = (float(i) + jitter) / float(STEPS);
+        float u1 = float(i + 1) / float(STEPS);
+        float tSample = maxTrace * (u0 * u0 * 0.75 + u0 * 0.25);
+        float nextT   = maxTrace * (u1 * u1 * 0.75 + u1 * 0.25);
+        float dt = max(nextT - prevT, 0.5);
+        prevT = nextT;
+
+        float3 p = ro + rd * tSample;
+        float heightDensity = 0.35 + 0.95 * saturate((-p.y + 8.0) / 110.0);
+        float vis = TraceVolumetricSunVis(p, sunDir);
+        float transmittance = exp(-tSample * _FogDensity * 1.2);
+
+        scatter += sunColor * (vis * phase * heightDensity * transmittance * dt);
+    }
+
+    return scatter * (_FogDensity * 1.15 * _VolumetricIntensity);
+}
+
+// =========================================================================
+// Kernel 0: Primary Raymarch + Crisp Direct + High-Freq AO + 1spp GI
+// =========================================================================
+[numthreads(8, 8, 1)]
+void CSRaymarch(uint3 id : SV_DispatchThreadID)
+{
+    uint width = (uint)_ScreenSize.x;
+    uint height = (uint)_ScreenSize.y;
+    if (id.x >= width || id.y >= height) return;
+
+    float3 ro, rd;
+    GetPrimaryRay(id.xy, _InvViewProj, ro, rd);
+
+    float hitT;
+    float3 hitNormal;
+    int3 hitCell;
+    bool hitVoxel;
+    bool hit = TracePrimary(ro, rd, _MaxDistance, _VoxelSize, _LodDistance, hitT, hitNormal, hitCell, hitVoxel);
+
+    if (!hit)
+    {
+        _DirectAOOut[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
+        _RawGIOut[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        _AlbedoOut[id.xy] = float4(0.0, 0.0, 0.0, -1.0);
+        _NormalDepthOut[id.xy] = float4(0.0, 0.0, 0.0, -1.0);
+        _ResultDepthOut[id.xy] = FAR_DEVICE_DEPTH;
+        return;
+    }
+
+    float3 hitPos = ro + rd * hitT;
+    float3 sunDir = normalize(_SunDir.xyz);
+    float sunElev = saturate(sunDir.y * 1.4 + 0.15);
+    // Strong, crisp direct sunlight in Linear space for bright whites and high contrast
+    float3 sunColor = lerp(float3(1.50, 0.82, 0.48), float3(1.60, 1.52, 1.40), sunElev);
+
+    float3 albedo = EvaluateAlbedo(hitPos, hitNormal, hitCell, hitVoxel);
+
+    // 1. Direct Sunlight with spike-free soft shadow
+    float ndotl = saturate(dot(hitNormal, sunDir));
+    float shadow = 0.0;
+    if (ndotl > 0.0)
+    {
+        float3 shadowOrigin = hitPos + hitNormal * (_VoxelSize * 0.55) + sunDir * (_VoxelSize * 0.15);
+        shadow = TraceSoftShadow(shadowOrigin, sunDir, 220.0, _ShadowSharpness);
+    }
+
+    float3 viewDir = -rd;
+    float3 halfVec = normalize(sunDir + viewDir);
+    float ndoth = saturate(dot(hitNormal, halfVec));
+    float spec = pow(ndoth, 48.0) * 0.12 * ndotl * shadow;
+
+    float3 directIrradiance = sunColor * (ndotl * shadow + spec);
+
+    // High-frequency local contact AO
+    float contactAO = ComputeHighFreqAO(hitPos, hitNormal);
+
+    // 2. 1spp Diffuse GI (kept restrained & neutral-cool so shadows stay deep)
+    float3 giIrradiance = float3(0.0, 0.0, 0.0);
+    if (_EnableGI != 0)
+    {
+        float2 giNoise = SpatiotemporalNoise(id.xy, _FrameIndex, 2);
+        float3 giDir = SampleCosineHemisphere(hitNormal, giNoise);
+        float3 giOrigin = hitPos + hitNormal * (_VoxelSize * 0.55);
+
+        float bounceT;
+        if (TraceSecondarySDF(giOrigin, giDir, 72.0, bounceT))
+        {
+            float3 bouncePos = giOrigin + giDir * bounceT;
+            float3 bounceNormal = CalcSDFNormal(bouncePos, _VoxelSize * 1.2);
+            float3 bounceAlbedo = EvaluateAlbedo(bouncePos, bounceNormal, int3(0, 0, 0), false);
+
+            float bounceNdotL = saturate(dot(bounceNormal, sunDir));
+            float bounceShadow = 0.0;
+            if (bounceNdotL > 0.0)
+            {
+                float dummyT;
+                bounceShadow = TraceSecondarySDF(bouncePos + bounceNormal * (_VoxelSize * 0.6), sunDir, 96.0, dummyT) ? 0.0 : 1.0;
+            }
+
+            float3 bounceSky = EvaluateGISky(bounceNormal, sunDir) * 0.45;
+            float3 bounceRadiance = bounceAlbedo * (sunColor * bounceNdotL * bounceShadow * 0.55 + bounceSky);
+            giIrradiance = bounceRadiance * _GIIntensity;
+        }
+        else
+        {
+            giIrradiance = EvaluateGISky(giDir, sunDir) * _GIIntensity;
+        }
+    }
+    else
+    {
+        giIrradiance = EvaluateGISky(hitNormal, sunDir) * 0.85;
+    }
+
+    float4 clipPos = mul(_GpuViewProj, float4(hitPos, 1.0));
+    float deviceDepth = clipPos.z / clipPos.w;
+
+    _DirectAOOut[id.xy] = float4(directIrradiance, contactAO);
+    _RawGIOut[id.xy] = float4(giIrradiance, 1.0);
+    _AlbedoOut[id.xy] = float4(albedo, hitT);
+    _NormalDepthOut[id.xy] = float4(hitNormal, hitT);
+    _ResultDepthOut[id.xy] = deviceDepth;
+}
+
+// =========================================================================
+// Kernel 1: Temporal Reprojection (GI Channel Only)
+// =========================================================================
+[numthreads(8, 8, 1)]
+void CSTemporal(uint3 id : SV_DispatchThreadID)
+{
+    int width = (int)_ScreenSize.x;
+    int height = (int)_ScreenSize.y;
+    if ((int)id.x >= width || (int)id.y >= height) return;
+
+    float4 currND = _NormalDepthIn.Load(int3(id.xy, 0));
+    if (currND.w <= 0.0)
+    {
+        _HistoryOut[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float3 currGI = _RawGIIn.Load(int3(id.xy, 0)).rgb;
+
+    if (_ResetHistory != 0)
+    {
+        _HistoryOut[id.xy] = float4(currGI, 1.0);
+        return;
+    }
+
+    float3 ro, rd;
+    GetPrimaryRay(id.xy, _InvViewProj, ro, rd);
+    float3 hitPos = ro + rd * currND.w;
+
+    float4 prevClip = mul(_PrevViewProj, float4(hitPos, 1.0));
+    if (prevClip.w <= 0.0001)
+    {
+        _HistoryOut[id.xy] = float4(currGI, 1.0);
+        return;
+    }
+
+    float2 prevUv = (prevClip.xy / prevClip.w) * 0.5 + 0.5;
+    if (prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0)
+    {
+        _HistoryOut[id.xy] = float4(currGI, 1.0);
+        return;
+    }
+
+    float2 prevPix = prevUv * _ScreenSize.xy - 0.5;
+    int2 basePix = int2(floor(prevPix));
+    float2 fracPix = prevPix - float2(basePix);
+
+    float4 accumHistory = float4(0.0, 0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    float posThreshold = max(_VoxelSize * 1.25, currND.w * 0.02);
+
+    for (int dy = 0; dy <= 1; dy++)
+    {
+        for (int dx = 0; dx <= 1; dx++)
+        {
+            int2 p = basePix + int2(dx, dy);
+            if (p.x < 0 || p.x >= width || p.y < 0 || p.y >= height) continue;
+
+            float4 prevND = _PrevNormalDepthIn.Load(int3(p, 0));
+            if (prevND.w <= 0.0) continue;
+            if (dot(currND.xyz, prevND.xyz) < 0.92) continue;
+
+            float3 prevRo, prevRd;
+            GetPrimaryRay((uint2)p, _PrevInvViewProj, prevRo, prevRd);
+            float3 prevHitPos = prevRo + prevRd * prevND.w;
+            if (length(prevHitPos - hitPos) > posThreshold) continue;
+
+            float wx = (dx == 0) ? (1.0 - fracPix.x) : fracPix.x;
+            float wy = (dy == 0) ? (1.0 - fracPix.y) : fracPix.y;
+            float w = wx * wy;
+
+            accumHistory += _PrevHistoryIn.Load(int3(p, 0)) * w;
+            weightSum += w;
+        }
+    }
+
+    if (weightSum < 0.001)
+    {
+        _HistoryOut[id.xy] = float4(currGI, 1.0);
+        return;
+    }
+
+    float4 prevHist = accumHistory / weightSum;
+
+    float3 m1 = float3(0.0, 0.0, 0.0);
+    float3 m2 = float3(0.0, 0.0, 0.0);
+    float validCount = 0.0;
+
+    for (int ny = -1; ny <= 1; ny++)
+    {
+        for (int nx = -1; nx <= 1; nx++)
+        {
+            int2 np = clamp(int2(id.xy) + int2(nx, ny), int2(0, 0), int2(width - 1, height - 1));
+            float4 nND = _NormalDepthIn.Load(int3(np, 0));
+            if (nND.w <= 0.0 || dot(currND.xyz, nND.xyz) < 0.88) continue;
+
+            float3 c = _RawGIIn.Load(int3(np, 0)).rgb;
+            m1 += c;
+            m2 += c * c;
+            validCount += 1.0;
+        }
+    }
+
+    float3 clampedPrev = prevHist.rgb;
+    if (validCount >= 3.0)
+    {
+        float3 mean = m1 / validCount;
+        float3 variance = max(m2 / validCount - mean * mean, float3(0.0, 0.0, 0.0));
+        float3 sigma = sqrt(variance);
+        clampedPrev = clamp(prevHist.rgb, mean - sigma * 2.5, mean + sigma * 2.5);
+    }
+
+    float newCount = min(prevHist.a + 1.0, 24.0);
+    float alpha = max(1.0 / newCount, _TemporalBlend);
+    float3 blended = lerp(clampedPrev, currGI, alpha);
+
+    _HistoryOut[id.xy] = float4(blended, newCount);
+}
+
+// =========================================================================
+// Kernel 2: Edge-Stopping A-Trous Wavelet Filter (GI Channel Only)
+// =========================================================================
+[numthreads(8, 8, 1)]
+void CSAtrous(uint3 id : SV_DispatchThreadID)
+{
+    int width = (int)_ScreenSize.x;
+    int height = (int)_ScreenSize.y;
+    if ((int)id.x >= width || (int)id.y >= height) return;
+
+    float4 centerND = _NormalDepthIn.Load(int3(id.xy, 0));
+    float4 centerVal = _FilterIn.Load(int3(id.xy, 0));
+
+    if (centerND.w <= 0.0)
+    {
+        _FilterOut[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+        return;
+    }
+
+    float centerLuma = LuminanceRGB(centerVal.rgb);
+    float historyCount = max(centerVal.a, 1.0);
+    float lumaPhi = lerp(0.9, 0.25, saturate((historyCount - 1.0) / 10.0));
+    float depthPhi = max(_VoxelSize * 0.9, centerND.w * 0.018 * float(_StepSize));
+
+    static const float kWeight[3] = { 0.25, 0.5, 0.25 };
+
+    float3 sumColor = centerVal.rgb * 0.25;
+    float sumWeight = 0.25;
+
+    for (int dy = -1; dy <= 1; dy++)
+    {
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx == 0 && dy == 0) continue;
+
+            int2 p = int2(id.xy) + int2(dx, dy) * _StepSize;
+            if (p.x < 0 || p.x >= width || p.y < 0 || p.y >= height) continue;
+
+            float4 sampleND = _NormalDepthIn.Load(int3(p, 0));
+            if (sampleND.w <= 0.0) continue;
+
+            float wNormal = pow(saturate(dot(centerND.xyz, sampleND.xyz)), 48.0);
+            if (wNormal < 0.001) continue;
+
+            float depthDiff = abs(centerND.w - sampleND.w);
+            float wDepth = exp(-depthDiff / depthPhi);
+
+            float3 sampleColor = _FilterIn.Load(int3(p, 0)).rgb;
+            float lumaDiff = abs(centerLuma - LuminanceRGB(sampleColor));
+            float wLuma = exp(-lumaDiff / lumaPhi);
+
+            float kw = kWeight[dx + 1] * kWeight[dy + 1];
+            float w = kw * wNormal * wDepth * wLuma;
+
+            sumColor += sampleColor * w;
+            sumWeight += w;
+        }
+    }
+
+    _FilterOut[id.xy] = float4(sumColor / max(sumWeight, 1e-5), centerVal.a);
+}
+
+// =========================================================================
+// Kernel 3: Resolve in Linear HDR (No Double Tonemap -> Crisp Contrast)
+// =========================================================================
+[numthreads(8, 8, 1)]
+void CSResolve(uint3 id : SV_DispatchThreadID)
+{
+    uint width = (uint)_ScreenSize.x;
+    uint height = (uint)_ScreenSize.y;
+    if (id.x >= width || id.y >= height) return;
+
+    float3 ro, rd;
+    GetPrimaryRay(id.xy, _InvViewProj, ro, rd);
+    float3 sunDir = normalize(_SunDir.xyz);
+
+    float4 albedoData = _AlbedoIn.Load(int3(id.xy, 0));
+    float hitT = albedoData.a;
+
+    if (hitT <= 0.0)
+    {
+        if (_RenderSky == 0)
+        {
+            _PreSharpColorOut[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
+
+        float3 skyColor = EvaluateAtmosphere(rd, sunDir, true, true);
+        skyColor += ComputeVolumetricFog(ro, rd, 200.0, sunDir, id.xy) * 0.45;
+        _PreSharpColorOut[id.xy] = float4(max(skyColor, 0.0), 1.0);
+        return;
+    }
+
+    float3 hitPos = ro + rd * hitT;
+    float4 directAO = _DirectAOIn.Load(int3(id.xy, 0));
+    float3 denoisedGI = _FilterIn.Load(int3(id.xy, 0)).rgb;
+
+    float3 directLight = directAO.rgb;
+    float contactAO = directAO.a;
+
+    // Direct stays bright & crisp; GI is grounded by high-freq contact AO
+    float3 totalIrradiance = directLight * lerp(0.85, 1.0, contactAO) + denoisedGI * contactAO;
+    float3 litColor = albedoData.rgb * totalIrradiance;
+
+    // Distance fog + abyssal depth fog
+    float distFog = 1.0 - exp(-hitT * _FogDensity);
+    float abyssDepth = saturate((-hitPos.y - 28.0) / 110.0);
+    float heightFog = abyssDepth * (1.0 - exp(-hitT * _FogDensity * 2.2)) * 0.48;
+    float fogFactor = saturate(max(distFog, heightFog));
+
+    float3 skyHorizon = EvaluateAtmosphere(normalize(float3(rd.x, max(rd.y, 0.02), rd.z)), sunDir, false, false);
+    float3 abyssFogColor = float3(0.10, 0.16, 0.26);
+    float3 fogColor = lerp(skyHorizon, abyssFogColor, abyssDepth * 0.65);
+
+    float3 finalLinear = lerp(litColor, fogColor, fogFactor);
+    finalLinear += ComputeVolumetricFog(ro, rd, hitT, sunDir, id.xy);
+
+    _PreSharpColorOut[id.xy] = float4(max(finalLinear, 0.0), 1.0);
+}
+
+// =========================================================================
+// Kernel 4: HDR-Safe Contrast Adaptive Sharpening (5-tap CAS)
+// =========================================================================
+float3 CompressHDR(float3 x)
+{
+    x = max(x, 0.0);
+    return x / (1.0 + x);
+}
+
+float3 ExpandHDR(float3 y)
+{
+    y = clamp(y, 0.0, 0.999);
+    return y / (1.0 - y);
+}
+
+[numthreads(8, 8, 1)]
+void CSCAS(uint3 id : SV_DispatchThreadID)
+{
+    int width = (int)_ScreenSize.x;
+    int height = (int)_ScreenSize.y;
+    if ((int)id.x >= width || (int)id.y >= height) return;
+
+    float4 center = _PreSharpColorIn.Load(int3(id.xy, 0));
+    if (center.a < 0.5 || _SharpenStrength <= 0.001)
+    {
+        _ResultColorOut[id.xy] = center;
+        return;
+    }
+
+    int2 c = int2(id.xy);
+    int2 maxCoord = int2(width - 1, height - 1);
+
+    float3 c0 = CompressHDR(center.rgb);
+    float3 n  = CompressHDR(_PreSharpColorIn.Load(int3(clamp(c + int2( 0,  1), int2(0, 0), maxCoord), 0)).rgb);
+    float3 s  = CompressHDR(_PreSharpColorIn.Load(int3(clamp(c + int2( 0, -1), int2(0, 0), maxCoord), 0)).rgb);
+    float3 e  = CompressHDR(_PreSharpColorIn.Load(int3(clamp(c + int2( 1,  0), int2(0, 0), maxCoord), 0)).rgb);
+    float3 w  = CompressHDR(_PreSharpColorIn.Load(int3(clamp(c + int2(-1,  0), int2(0, 0), maxCoord), 0)).rgb);
+
+    float3 minRGB = min(c0, min(min(n, s), min(e, w)));
+    float3 maxRGB = max(c0, max(max(n, s), max(e, w)));
+
+    float3 invMax = 1.0 / max(maxRGB, float3(1e-4, 1e-4, 1e-4));
+    float3 amp = sqrt(saturate(min(minRGB, 1.0 - maxRGB) * invMax));
+
+    float peak = -1.0 / lerp(8.0, 5.0, saturate(_SharpenStrength));
+    float3 weight = amp * peak;
+
+    float3 sharpened = (c0 + (n + s + e + w) * weight) / max(1.0 + 4.0 * weight, float3(1e-4, 1e-4, 1e-4));
+    _ResultColorOut[id.xy] = float4(ExpandHDR(sharpened), center.a);
+}

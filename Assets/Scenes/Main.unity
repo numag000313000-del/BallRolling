@@ -133,6 +133,7 @@ GameObject:
   - component: {fileID: 55902408}
   - component: {fileID: 55902407}
   - component: {fileID: 55902406}
+  - component: {fileID: 55902412}
   m_Layer: 0
   m_Name: FreeLook Camera
   m_TagString: Untagged
@@ -257,7 +258,7 @@ MonoBehaviour:
     AngularDampingMode: 0
     RotationDamping: {x: 1, y: 1, z: 1}
     QuaternionDamping: 1
-  OrbitStyle: 1
+  OrbitStyle: 0
   Radius: 5
   Orbits:
     Top:
@@ -284,7 +285,7 @@ MonoBehaviour:
   VerticalAxis:
     Value: 17.5
     Center: 17.5
-    Range: {x: -10, y: 45}
+    Range: {x: -65, y: 75}
     Wrap: 0
     Recentering:
       Enabled: 0
@@ -328,7 +329,7 @@ MonoBehaviour:
     FieldOfView: 60.000004
     OrthographicSize: 5
     NearClipPlane: 0.3
-    FarClipPlane: 1000
+    FarClipPlane: 9000
     Dutch: 0
     ModeOverride: 0
     PhysicalProperties:
@@ -352,13 +353,30 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 55902405}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.26847076, y: -1.6623657e-30, z: 6.7346366e-31, w: 0.9632879}
-  m_LocalPosition: {x: 0, y: 6.35, z: -4.6}
+  m_LocalRotation: {x: 0.15212339, y: 0.000000018204481, z: -0.0000000028019373, w: 0.98836154}
+  m_LocalPosition: {x: 0, y: 5.0735292, z: -4.7685847}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &55902412
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 55902405}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9aeb5d46ed6478e4ab6e3116987aeeea, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FractalCameraCollision
+  voxelSize: 0.25
+  fractalIterations: 4
+  cameraRadius: 0.22
+  minDistanceFromTarget: 0.6
+  recoverSmoothTime: 0.12
 --- !u!1 &113863440
 GameObject:
   m_ObjectHideFlags: 0
@@ -461,8 +479,8 @@ Rigidbody:
   m_GameObject: {fileID: 113863440}
   serializedVersion: 5
   m_Mass: 65
-  m_LinearDamping: 0.01
-  m_AngularDamping: 0.01
+  m_LinearDamping: 0.001
+  m_AngularDamping: 0.001
   m_CenterOfMass: {x: 0, y: 0, z: 0}
   m_InertiaTensor: {x: 1, y: 1, z: 1}
   m_InertiaRotation: {x: 0, y: 0, z: 0, w: 1}
@@ -476,7 +494,7 @@ Rigidbody:
   m_ImplicitTensor: 1
   m_UseGravity: 1
   m_IsKinematic: 0
-  m_Interpolate: 0
+  m_Interpolate: 1
   m_Constraints: 0
   m_CollisionDetection: 2
 --- !u!135 &113863449
@@ -513,19 +531,34 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerController
   moveSpeed: 200
+  airControlAcceleration: 12
   chargeRate: 150
   maxStoredPower: 200
+  boostForceMultiplier: 25
   brakeLinearDamping: 3.2
   brakeAngularDamping: 3.2
-  maxNormalSpeed: 25
+  airBrakeLinearDamping: 2
+  minGroundBoostUpY: 0.15
+  maxEnergy: 200
+  idleEnergyGainRate: 25
+  groundEnergyGainRate: 35
+  brakeEnergyGainRate: 120
+  minBrakeRegenSpeed: 1.5
+  baseMaxSpeed: 25
+  absoluteMaxSpeed: 80
+  maxSpeedGrowthRate: 4
+  maxSpeedDecayRate: 12
+  growthSpeedRatio: 0.75
   speedDeceleration: 20
-  dampFactor: 0.99
+  boostGraceDuration: 1
   jumpPower: 500
   powerText: {fileID: 1702830491}
   groundLayer:
     serializedVersion: 2
     m_Bits: 8
-  groundCheckRadius: 0.55
+  minGroundNormalY: 0.35
+  groundCheckMargin: 0.08
+  coyoteTime: 0.15
   freeLookCamera: {fileID: 55902410}
   defaultFOV: 60
   maxFOV: 100
@@ -678,7 +711,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &248578688
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -805,7 +838,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &326642841
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1179,7 +1212,7 @@ Camera:
     width: 1
     height: 1
   near clip plane: 0.3
-  far clip plane: 1000
+  far clip plane: 9000
   field of view: 60.000004
   orthographic: 0
   orthographic size: 5
@@ -1206,8 +1239,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 961739749}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.26847076, y: -1.5988613e-30, z: 4.4560677e-31, w: 0.96328783}
-  m_LocalPosition: {x: 0, y: 6.35, z: -4.6}
+  m_LocalRotation: {x: 0.15212339, y: 0.000000018204481, z: -0.0000000028019378, w: 0.98836154}
+  m_LocalPosition: {x: 0, y: 5.0735292, z: -4.7685847}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1264,7 +1297,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &983329441
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1470,7 +1503,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1355095994
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1596,7 +1629,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 2147483647
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!154 &1406736131
 TerrainCollider:
   m_ObjectHideFlags: 0
@@ -1686,6 +1719,65 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShaderColorController
   playerTransform: {fileID: 113863444}
+--- !u!1 &1424305795
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1424305796}
+  - component: {fileID: 1424305797}
+  m_Layer: 0
+  m_Name: VoxelWorld
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1424305796
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1424305795}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: -149.32494, y: 0, z: -235.51204}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1424305797
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1424305795}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4a6e247965b819741939af7e9ee9c994, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VoxelColliderManager
+  playerRb: {fileID: 113863447}
+  freeLookCamera: {fileID: 55902410}
+  voxelSize: 0.25
+  fractalIterations: 4
+  groundLayer:
+    serializedVersion: 2
+    m_Bits: 8
+  voxelPhysicsMaterial: {fileID: 13400000, guid: 051430bb3f707a74688602bcf04b47de, type: 2}
+  aroundPadding: 1.5
+  rebuildMoveThreshold: 0.75
+  lookaheadSeconds: 0.06
+  maxLookaheadDistance: 3
+  initialPoolSize: 128
+  enableFloatingOrigin: 1
+  floatingOriginThreshold: 512
 --- !u!1 &1702830489
 GameObject:
   m_ObjectHideFlags: 0
@@ -1842,7 +1934,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!64 &1822059786
 MeshCollider:
   m_ObjectHideFlags: 0
@@ -1931,7 +2023,7 @@ Transform:
   m_GameObject: {fileID: 1822059785}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalPosition: {x: 0, y: -1.12, z: 0}
   m_LocalScale: {x: 30, y: 1, z: 30}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1969,7 +2061,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1992270937
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2095,3 +2187,4 @@ SceneRoots:
   - {fileID: 905463275}
   - {fileID: 1152437746}
   - {fileID: 1406736133}
+  - {fileID: 1424305796}
