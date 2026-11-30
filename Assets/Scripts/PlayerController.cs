@@ -89,6 +89,11 @@ public class PlayerController : MonoBehaviour
     private int groundContactCount;
     private string statusLabel = "READY";
 
+    private SfxManager sfxManager;
+    private bool wasChargeFull;
+    private bool wasEnergyDepleted;
+    private bool wasEnergyFull = true;
+
     void Start()
     {
         rb = GetComponent<Rigidbody>();
@@ -113,6 +118,8 @@ public class PlayerController : MonoBehaviour
             lens.FieldOfView = defaultFOV;
             freeLookCamera.Lens = lens;
         }
+
+        sfxManager = FindFirstObjectByType<SfxManager>();
     }
 
     void Update()
@@ -135,6 +142,23 @@ public class PlayerController : MonoBehaviour
 
         float currentSpeed = rb.linearVelocity.magnitude;
         UpdateDynamicFOV(currentSpeed);
+
+        if (sfxManager != null)
+        {
+            Vector3 horizVel = new Vector3(rb.linearVelocity.x, 0f, rb.linearVelocity.z);
+            float chargeNorm = maxStoredPower > 0f ? storedPower / maxStoredPower : 0f;
+            bool isBraking = chargeInputHeld && effectivelyGrounded && horizVel.magnitude > minBrakeRegenSpeed;
+            bool isActuallyCharging = chargeInputHeld && (effectivelyGrounded || currentEnergy > 0f) && storedPower < maxStoredPower;
+
+            sfxManager.UpdateContinuousAudio(
+                currentSpeed,
+                horizVel.magnitude,
+                isGrounded,
+                isActuallyCharging,
+                chargeNorm,
+                isBraking
+            );
+        }
 
         if (powerText != null)
         {
@@ -245,6 +269,19 @@ public class PlayerController : MonoBehaviour
             float gain = idleEnergyGainRate + groundEnergyGainRate * speedRatio;
             currentEnergy = Mathf.Min(maxEnergy, currentEnergy + gain * Time.fixedDeltaTime);
             statusLabel = speedRatio > 0.1f ? "ROLL REGEN" : "IDLE REGEN";
+            if (currentEnergy >= maxEnergy - 0.01f)
+            {
+                if (!wasEnergyFull)
+                {
+                    sfxManager?.PlayEnergyRecovered();
+                    wasEnergyFull = true;
+                }
+                wasEnergyDepleted = false;
+            }
+            else if (currentEnergy < maxEnergy * 0.9f)
+            {
+                wasEnergyFull = false;
+            }
         }
 
         // 5. チャージ・ブレーキ
@@ -290,8 +327,20 @@ public class PlayerController : MonoBehaviour
                 }
             }
         }
+        if (storedPower >= maxStoredPower - 0.01f && !wasChargeFull)
+        {
+            wasChargeFull = true;
+            sfxManager?.PlayChargeFull();
+        }
+
+        if (!effectivelyGrounded && currentEnergy <= 0.01f && storedPower < maxStoredPower && !wasEnergyDepleted)
+        {
+            wasEnergyDepleted = true;
+            sfxManager?.PlayEnergyDepleted();
+        }
         else
         {
+            wasChargeFull = false;
             rb.linearDamping = defaultLinearDamping;
             rb.angularDamping = defaultAngularDamping;
         }
@@ -316,6 +365,8 @@ public class PlayerController : MonoBehaviour
                 }
 
                 rb.AddForce(boostDir * (storedPower * boostForceMultiplier), ForceMode.Impulse);
+                sfxManager?.PlayBoostRelease(maxStoredPower > 0f ? storedPower / maxStoredPower : 1f);
+                wasChargeFull = false;
                 storedPower = 0f;
                 boostGraceTimer = boostGraceDuration;
                 coyoteTimer = 0f;
@@ -330,6 +381,7 @@ public class PlayerController : MonoBehaviour
             if (effectivelyGrounded)
             {
                 rb.AddForce(Vector3.up * jumpPower, ForceMode.Impulse);
+                sfxManager?.PlayJump();
                 coyoteTimer = 0f;
                 effectivelyGrounded = false;
             }
@@ -405,7 +457,14 @@ public class PlayerController : MonoBehaviour
         rb.linearVelocity = vel;
     }
 
-    private void OnCollisionEnter(Collision collision) => AccumulateGroundContacts(collision);
+    private void OnCollisionEnter(Collision collision)
+    {
+        AccumulateGroundContacts(collision);
+        if (((1 << collision.gameObject.layer) & groundLayer.value) != 0)
+        {
+            sfxManager?.PlayLand(collision.relativeVelocity.magnitude);
+        }
+    }
     private void OnCollisionStay(Collision collision) => AccumulateGroundContacts(collision);
 
     private void AccumulateGroundContacts(Collision collision)
@@ -485,5 +544,13 @@ public class PlayerController : MonoBehaviour
     public void RefillEnergy()
     {
         currentEnergy = maxEnergy;
+    }
+
+    private void OnDisable()
+    {
+        if (sfxManager != null)
+        {
+            sfxManager.StopContinuousAudioImmediate();
+        }
     }
 }

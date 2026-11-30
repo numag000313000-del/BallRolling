@@ -44,6 +44,7 @@ public class WorldManager : MonoBehaviour
     [SerializeField] private CinemachineCamera freeLookCamera;
     [SerializeField] private Light directionalLight;
     [SerializeField] private LightShardManager shardManager;
+    [SerializeField] private WorldBgmManager bgmManager;
 
     [Header("トランジション設定")]
     [SerializeField] private float fadeOutDuration = 0.35f;
@@ -71,6 +72,8 @@ public class WorldManager : MonoBehaviour
 
     private Coroutine bannerCoroutine;
 
+    private SfxManager sfxManager;
+
     private void Reset()
     {
         presets = CreateDefaultPresets();
@@ -85,6 +88,10 @@ public class WorldManager : MonoBehaviour
         if (presets == null || presets.Length == 0)
         {
             presets = CreateDefaultPresets();
+        }
+        if (bgmManager == null)
+        {
+            bgmManager = FindFirstObjectByType<WorldBgmManager>();
         }
 
         // Inspector未設定時の自動補完
@@ -113,6 +120,7 @@ public class WorldManager : MonoBehaviour
             cameraInputController = freeLookCamera.GetComponent<CinemachineInputAxisController>();
         }
 
+        sfxManager = FindFirstObjectByType<SfxManager>();
         BuildOverlayUI();
     }
 
@@ -121,6 +129,10 @@ public class WorldManager : MonoBehaviour
         int index = Mathf.Clamp(startingWorldIndex, 0, presets.Length - 1);
         ApplyWorldImmediate(index);
         ShowBanner(presets[index]);
+        if (bgmManager != null)
+        {
+            bgmManager.PlayInitialWorld(index);
+        }
         SetMenuOpen(false);
     }
 
@@ -176,6 +188,7 @@ public class WorldManager : MonoBehaviour
         }
 
         SetMenuOpen(false);
+        sfxManager?.PlayUiConfirm();
         StartCoroutine(TransitionRoutine(index));
     }
 
@@ -184,7 +197,6 @@ public class WorldManager : MonoBehaviour
         isTransitioning = true;
         SetGameplayInputEnabled(false);
 
-        // フェード中の落下・貫通を防ぐため物理を一時停止
         if (playerRb != null)
         {
             playerRb.linearVelocity = Vector3.zero;
@@ -192,12 +204,22 @@ public class WorldManager : MonoBehaviour
             playerRb.isKinematic = true;
         }
 
+        if (bgmManager != null)
+        {
+            bgmManager.BeginWorldFadeOut(targetIndex, fadeOutDuration);
+            sfxManager?.PlayWorldShift();
+        }
+
         yield return FadeCanvasGroup(fadeGroup, fadeGroup.alpha, 1f, fadeOutDuration);
 
         ApplyWorldImmediate(targetIndex);
+        if (bgmManager != null)
+        {
+            bgmManager.ApplyWorldDuringBlackout(targetIndex);
+        }
+
         yield return new WaitForSecondsRealtime(holdBlackDuration);
 
-        // コライダー配置後に物理を再開
         if (playerRb != null)
         {
             playerRb.isKinematic = false;
@@ -208,6 +230,11 @@ public class WorldManager : MonoBehaviour
 
         SetGameplayInputEnabled(true);
         ShowBanner(presets[targetIndex]);
+
+        if (bgmManager != null)
+        {
+            bgmManager.BeginWorldFadeIn(targetWorldIndex: targetIndex, duration: fadeInDuration);
+        }
 
         yield return FadeCanvasGroup(fadeGroup, 1f, 0f, fadeInDuration);
         isTransitioning = false;
@@ -243,6 +270,11 @@ public class WorldManager : MonoBehaviour
         if (playerRb != null)
         {
             bool wasKinematic = playerRb.isKinematic;
+            if (!wasKinematic)
+            {
+                playerRb.linearVelocity = Vector3.zero;
+                playerRb.angularVelocity = Vector3.zero;
+            }
             playerRb.isKinematic = true;
 
             float vSize = colliderManager != null ? colliderManager.VoxelSize : 0.25f;
@@ -258,8 +290,6 @@ public class WorldManager : MonoBehaviour
 
             playerRb.transform.position = spawnPos;
             playerRb.position = spawnPos;
-            playerRb.linearVelocity = Vector3.zero;
-            playerRb.angularVelocity = Vector3.zero;
             Physics.SyncTransforms();
 
             if (freeLookCamera != null)
@@ -293,7 +323,12 @@ public class WorldManager : MonoBehaviour
 
     private void SetMenuOpen(bool open)
     {
+        bool changed = (isMenuOpen != open);
         isMenuOpen = open;
+        if (changed)
+        {
+            sfxManager?.PlayUiMenuToggle();
+        }
         if (menuGroup != null)
         {
             menuGroup.alpha = open ? 1f : 0f;
@@ -378,7 +413,7 @@ public class WorldManager : MonoBehaviour
             new WorldPreset
             {
                 title = "01  Menger Cathedral",
-                subtitle = "Infinite Orthogonal Monolith  /  Clear Daylight",
+                subtitle = "Infinite Orthogonal Monolith",
                 terrainType = FractalTerrainType.MengerCathedral,
                 iterations = 4,
                 spawnHint = new Vector3(0f, 4f, 0f),
@@ -398,8 +433,8 @@ public class WorldManager : MonoBehaviour
             },
             new WorldPreset
             {
-                title = "02  Mandelbox Citadel",
-                subtitle = "Scale 2.0 Folded Ruins  /  Golden Hour",
+                title = "02 Sandstone Arch Canyon",
+                subtitle = "Terraced Mesas & Stone Bridges",
                 terrainType = FractalTerrainType.MandelboxCitadel,
                 iterations = 4,
                 spawnHint = new Vector3(0f, 20f, 0f),
@@ -420,7 +455,7 @@ public class WorldManager : MonoBehaviour
             new WorldPreset
             {
                 title = "03  Gyroid Cavern",
-                subtitle = "Organic Karst Abyss  /  Misty Morning",
+                subtitle = "Organic Karst Abyss",
                 terrainType = FractalTerrainType.GyroidCavern,
                 iterations = 4,
                 spawnHint = new Vector3(0f, 20f, 0f),
@@ -434,9 +469,9 @@ public class WorldManager : MonoBehaviour
                 paletteHigh = new Color(0.68f, 0.70f, 0.65f),
                 skyZenith = new Color(0.12f, 0.34f, 0.52f),
                 skyHorizon = new Color(0.62f, 0.78f, 0.80f),
-                abyssFog = new Color(0.07f, 0.15f, 0.18f),
-                fogDensity = 0.0018f,
-                volumetricIntensity = 0.85f
+                abyssFog = new Color(0.04f, 0.12f, 0.10f),
+                fogDensity = 0.0006f,
+                volumetricIntensity = 0.4f
             }
         };
     }
@@ -528,7 +563,7 @@ public class WorldManager : MonoBehaviour
             titleTxt.rectTransform.offsetMax = new Vector2(-24f, 0f);
 
             TextMeshProUGUI subTxt = CreateText("Sub", innerObj.transform, p.subtitle, 17f, TextAlignmentOptions.Left);
-            subTxt.color = new Color(0.75f, 0.80f, 0.86f, 0.9f);
+            subTxt.color = new Color(0.85f, 0.90f, 0.96f, 0.9f);
             subTxt.rectTransform.anchorMin = new Vector2(0f, 0.08f);
             subTxt.rectTransform.anchorMax = new Vector2(1f, 0.36f);
             subTxt.rectTransform.offsetMin = new Vector2(24f, 0f);
@@ -536,7 +571,7 @@ public class WorldManager : MonoBehaviour
         }
 
         TextMeshProUGUI hint = CreateText("Hint", menuObj.transform, "[CLICK] TRAVEL    [1 / 2 / 3] QUICK SWITCH    [TAB / ESC] CLOSE", 18f, TextAlignmentOptions.Center);
-        hint.color = new Color(0.8f, 0.85f, 0.9f, 0.75f);
+        hint.color = new Color(0.85f, 0.9f, 0.95f, 0.85f);
         hint.rectTransform.anchorMin = new Vector2(0.5f, 0.22f);
         hint.rectTransform.anchorMax = new Vector2(0.5f, 0.22f);
         hint.rectTransform.sizeDelta = new Vector2(1000f, 40f);

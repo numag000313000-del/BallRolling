@@ -1,0 +1,65 @@
+﻿SFX フォルダの各ファイルの元素材（コピー元）一覧
+元の場所: E:\DTM\!!!SAMPLE PACK\ 以下
+
+01_Shard/SFX_Shard_Pickup_Bell_C.wav  <-  !!sample\Cymatics - Fantasy Synth Sample Pack\One Shots\Cymatics - Fantasy - Jupiter-6 BELL Vibes High - C.wav
+01_Shard/SFX_Shard_Pickup_PluckBell_C.wav  <-  !!sample\Cymatics - Fantasy Synth Sample Pack\One Shots\Cymatics - Fantasy - Oberheim OB-8 PLUCK Bell High - C.wav
+01_Shard/SFX_Shard_Pickup_CrystalLayer_C.wav  <-  !!sample\Cymatics - Fantasy Synth Sample Pack\One Shots\Cymatics - Fantasy - Prologue KEYS Crystalline High - C.wav
+01_Shard/SFX_Shard_Pickup_Twinkle_C.wav  <-  !!sample\Cymatics - Fantasy Synth Sample Pack\One Shots\Cymatics - Fantasy - Jupiter-8 PLUCK Twinkle - C.wav
+01_Shard/SFX_Shard_Pickup_KalimbaUp.wav  <-  !!soundFX\game\CB_Sounddesign - Applicable Sounds - Organic UI and Building Games SFX\UIMisc_Kalimba 3 Up_CB Sounddesign_APPlicable Sounds.wav
+01_Shard/SFX_Shard_Pickup_ArpTwinkle.wav  <-  !!soundFX\game\Cinematic Sound Design - User Interface\Button Arp Twinkle.wav
+01_Shard/SFX_Shard_Pickup_GlassShardsWhoosh.wav  <-  !!soundFX\game\Epic Stock Media - Elemental Mutation Whooshes and Impacts\GLASMvmt_Whoosh Glass Crystal Fragments Sharp Shards Dry 05_ESM_EMWI.wav
+01_Shard/SFX_Shard_Pickup_CoolBell_Fm.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Cool Bell - 4A.wav
+01_Shard/SFX_Shard_Pickup_CoolGlass.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Cool Glass - 5A.wav
+01_Shard/SFX_Shard_Pickup_FuturisticGlass.wav  <-  !!buy\DONT.PIRATE.ME [xaev_kit(2025).rar]\LEGACY(bonus)\Xa_LEGACY_futuristicglass.wav
+01_Shard/SFX_Shard_Complete_PowerUpShimmer.wav  <-  !!soundFX\game\Epic Stock Media - Anime Game\DSGNStngr_Power Up Bright Positive Successful Light Saturation Crash Shimmer 05_ESM_AG.wav
+01_Shard/SFX_Shard_Complete_MagicLight.wav  <-  !!soundFX\game\Epic Stock Media - Fantasy Game 2 - Sound Kit for Enchanted Realms\MAGAngl_Magic Light Spell Enchantment Potion Effect Tonal Bright 03_ESM_FG2.wav
+01_Shard/AMB_Shard_Idle_EmoCrystal_Loop.wav  <-  !!buy\DONT.PIRATE.ME [xaev_kit(2025).rar]\SYNTH\Xa_synth_loop_emocrystal.wav
+01_Shard/AMB_Shard_Idle_LightTonal_GsMaj.wav  <-  !!soundFX\7 SPECTER - FX Collection\Tonal Ambience\Cymatics - Light Tonal Ambience - G# Maj.wav
+01_Shard/AMB_Shard_Idle_IceFieldsTonal_GsMin.wav  <-  !!soundFX\7 SPECTER - FX Collection\Tonal Ambience\Cymatics - Ice Fields Tonal Ambience - G# Min.wav
+02_Movement/LOOP_Wind_Speed_Main.wav  <-  !!soundFX\game\Epic Stock Media - Synthesized Nature Loops and Sounds\WINDInt_Loop Weather Wind Whipping Constricted Flow Turbulent 01_ESM_SNLS.wav
+02_Movement/LOOP_Wind_Speed_StrongGusts_Long.wav  <-  !!soundFX\adobe\Weather\Weather Ambience Hurricane Storm Wind Strong Gusts 01.wav
+02_Movement/SFX_Wind_Accent_RushWhoosh.wav  <-  !!soundFX\game\344 Audio - Elemental Palette Designed Vol. 1\WINDDsgn_Wind, Rush, Whoosh, Long x5 01_344 Audio_Elemental Palette Designed Vol 1.wav
+02_Movement/LOOP_Roll_Marbles.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Marbles Slide - 11A.wav
+02_Movement/LOOP_Roll_TireCement_Main.wav  <-  !!soundFX\adobe\Impacts\Impact Tire Roll On Cement 01.wav
+02_Movement/LOOP_Roll_TireCement_Alt.wav  <-  !!soundFX\adobe\Impacts\Impact Tire Roll On Cement 02.wav
+02_Movement/LOOP_Roll_ToyLight.wav  <-  !!soundFX\adobe\Foley\Foley Toy Roll 01.wav
+02_Movement/LOOP_Roll_MetalBall.wav  <-  !!soundFX\adobe\Foley\Foley Movement Metal Ball Slide On Cement 01.wav
+02_Movement/LOOP_Roll_PlasticWheel.wav  <-  !!soundFX\adobe\Foley\Foley Wheel Roll Plastic 01.wav
+02_Movement/LOOP_Roll_WoodShelfWheels.wav  <-  !!soundFX\adobe\Foley\Foley Wood Shelf With Wheels Rolling On Cement 07.wav
+02_Movement/SFX_Jump_Pyun.wav  <-  !!drums\Noise Percussion\pyun.wav
+02_Movement/SFX_Jump_Byon.wav  <-  !!drums\Noise Percussion\byon.wav
+02_Movement/SFX_Jump_WhooshShort.wav  <-  !!soundFX\game\Cinematic Sound Design - Ultra Transitions & Impacts\Woosh Sweep Slide Infographics Basic.wav
+02_Movement/SFX_Jump_ClothPat.wav  <-  !!soundFX\game\InMotionAudio - Foley T-Shirt\FOLYClth_SinglePats04_InMotionAudio_FoleyT-Shirt.wav
+03_Impact/SFX_Land_Light_Concrete.wav  <-  !!soundFX\adobe\Impacts\Impact Body Fall On Concrete 02.wav
+03_Impact/SFX_Land_Light_Dirt.wav  <-  !!soundFX\adobe\Impacts\Impact Body Fall In Dirt 06.wav
+03_Impact/SFX_Land_Bouncy_Spring.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Let Roll Spring Bounce - 2B.wav
+03_Impact/SFX_Land_Medium_Wood.wav  <-  !!soundFX\7 SPECTER - FX Collection\Light Impacts\Cymatics - Light Impact (Wood).wav
+03_Impact/SFX_Land_Medium_Block_C.wav  <-  !!soundFX\7 SPECTER - FX Collection\Light Impacts\Cymatics - Light Impact (Block) - C.wav
+03_Impact/SFX_Land_Heavy_BigBang.wav  <-  !!soundFX\Sounds\1. Original\Impact - Big Bang.wav
+04_ChargeBoost/LOOP_Charge_Buzz_Base.wav  <-  !!soundFX\game\InMotionAudio - Arc\ELECBuzz_Buzz27_InMotionAudio_Arc.wav
+04_ChargeBoost/SFX_Charge_RisingTone.wav  <-  !!drums\Noise Percussion\jyuiiiiiiiiin_FX.wav
+04_ChargeBoost/SFX_Charge_WindUp.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Travelling Wind Up - 10A.wav
+04_ChargeBoost/SFX_Charge_BlastOffBuild.wav  <-  !!soundFX\game\344 Audio - Air Designed\AEROJet_Blast Off Clean_344 Audio_Air Designed.wav
+04_ChargeBoost/SFX_Charge_Riser_Heaven_C.wav  <-  !!soundFX\7 SPECTER - FX Collection\FX Risers\Cymatics - FX Riser (Heaven) - C.wav
+04_ChargeBoost/SFX_Charge_ArcPowerUp.wav  <-  !!soundFX\game\InMotionAudio - Arc\ELECArc_ArcPowerUpDesign04_InMotionAudio_Arc.wav
+04_ChargeBoost/SFX_Charge_Full.wav  <-  !!buy\DONT.PIRATE.ME [xaev_kit(2025).rar]\FX\Xa_shortfx_charged.wav
+04_ChargeBoost/SFX_Charge_BrakeFriction.wav  <-  !!soundFX\adobe\Foley\Foley Tire Skid On Cement 01.wav
+04_ChargeBoost/SFX_Boost_Release_WhooshHit.wav  <-  !!soundFX\Sounds\1. Original\Transition - Whoosh Hit 02.wav
+04_ChargeBoost/SFX_Boost_Release_Attack.wav  <-  !!drums\Noise Percussion\syuoooon_FX.wav
+04_ChargeBoost/SFX_Boost_Release_LowBlast.wav  <-  !!soundFX\7 SPECTER - FX Collection\Various FX\Cymatics - FX Various - Blast 1.wav
+04_ChargeBoost/SFX_Boost_Release_Small_BassBurst.wav  <-  !!soundFX\game\Epic Stock Media - Fantasy Game 2 - Sound Kit for Enchanted Realms\UIAlert_Collect Scifi Futuristic Electronic Bass Burst Sweep Heavy 04_ESM_FG2.wav
+04_ChargeBoost/SFX_Boost_Release_Big_WheelUp.wav  <-  !!buy\DONT.PIRATE.ME [xaev_kit(2025).rar]\FX\Xa_fx_wheelup.wav
+05_Energy/SFX_Energy_Depleted_WindDown.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Mind Wind Down - 12A.wav
+05_Energy/SFX_Energy_Depleted_BlipSlowdown.wav  <-  !!buy\DONT.PIRATE.ME [xaev_kit(2025).rar]\GLITCH\Xa_glitch_blipslowdown.wav
+05_Energy/SFX_Energy_Depleted_PingDown.wav  <-  !!soundFX\game\Cinematic Sound Design - System & UI Feedback Elements\Interface Sci-Fi Ping Down.wav
+05_Energy/SFX_Energy_Depleted_DenyLow.wav  <-  !!soundFX\game\Cinematic Sound Design - System & UI Feedback Elements\Interface Deny Low Fat Dark.wav
+05_Energy/SFX_Energy_Recovered_RechargeHit.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Recharge Hit - 7A.wav
+05_Energy/SFX_Energy_Recovered_HappyShort.wav  <-  !!soundFX\game\Cinematic Sound Design - Hybrid Game & UI Elements\Game Entry Happy Short.wav
+06_World/SFX_WorldShift_SmoothTransition.wav  <-  !!soundFX\Sounds\1. Original\Transition - Smooth 04.wav
+06_World/SFX_WorldShift_MagicEnergyFlow_Long.wav  <-  !!soundFX\game\Alexander Kopeikin - Emotion and Magic\magic, energy flow, astonishment-001.wav
+06_World/SFX_WorldShift_NoiseRiser.wav  <-  !!drums\Noise Percussion\riser_FX.wav
+06_World/SFX_WorldShift_AuraRise.wav  <-  !!drums\Blu Mar Ten - Jungle Jungle - 1989 to 1999 Samplepack\FX\Aura Rise - 3A.wav
+07_UI/SFX_UI_Menu_Open_ClothFlip.wav  <-  !!soundFX\game\Epic Stock Media - Fantasy Game 2 - Sound Kit for Enchanted Realms\CLOTHFlp_Action Inventory Open Flip Cloth Canvas Bag Slide Light 02_ESM_FG2.wav
+07_UI/SFX_UI_Card_Select_Pop.wav  <-  !!soundFX\game\Cinematic Sound Design - Interface & Infographics\Interface Pop High Short.wav
+07_UI/SFX_UI_Click_Soft.wav  <-  !!soundFX\game\Epic Stock Media - Board Game - Sound Set Kit for Tabletop and Digital Games\UIClick_UI Button Analog Vintage Double Click Neutral Dry Press 11_ESM_BG.wav
+07_UI/SFX_UI_Confirm_GlassySnap.wav  <-  !!soundFX\game\Cinematic Sound Design - Interface & Infographics\Interface Accept Glassy Snap.wav

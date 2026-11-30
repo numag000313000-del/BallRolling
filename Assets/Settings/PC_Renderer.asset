@@ -17,12 +17,12 @@ MonoBehaviour:
     raymarchCompute: {fileID: 7200000, guid: bc31bb818ea96434dae88f52af4d6e2b, type: 3}
     compositeShader: {fileID: 4800000, guid: d21a045dd3edc6c428d853136ec69f3b, type: 3}
     voxelSize: 0.25
-    maxDistance: 2000
-    lodDistance: 200
+    maxDistance: 1500
+    lodDistance: 100
     fractalIterations: 4
     shadowSharpness: 16
     enableGI: 1
-    giIntensity: 1
+    giIntensity: 1.2
     temporalBlend: 0.5
     atrousIterations: 4
     renderSky: 1

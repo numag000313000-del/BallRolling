@@ -252,54 +252,178 @@ float2 SpatiotemporalNoise(uint2 pixel, int frame, int salt)
     return float2(r1, r2);
 }
 
+static const float2x2 CLOUD_ROT2 = float2x2(0.80, -0.60, 0.60, 0.80);
+static const float3x3 CLOUD_ROT3 = float3x3(
+     0.00,  0.80,  0.60,
+    -0.80,  0.36, -0.48,
+    -0.60, -0.48,  0.64
+);
+
+static const float EARTH_RADIUS_KM = 6371.0;
+static const float CLOUD_BOTTOM_KM = 1.6;
+static const float CLOUD_TOP_KM    = 3.8;
+static const float CIRRUS_ALT_KM   = 9.0;
+
+uint HashUInt(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
 float Hash21(float2 p)
 {
-    p = frac(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return frac(p.x * p.y);
+    int2 c = (int2)floor(p);
+    uint h = HashUInt((uint)c.x * 374761393u ^ (uint)c.y * 668265263u);
+    return (float)(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
 }
 
+float Hash31(float3 p)
+{
+    int3 c = (int3)floor(p);
+    uint h = HashUInt((uint)c.x * 374761393u ^ (uint)c.y * 668265263u ^ (uint)c.z * 2147483647u);
+    return (float)(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
+
+float2 Grad2D(int2 cell)
+{
+    uint h = HashUInt((uint)cell.x * 374761393u ^ (uint)cell.y * 668265263u);
+    float angle = (float)(h & 0xFFFFu) * (TWO_PI_VAL / 65536.0);
+    return float2(cos(angle), sin(angle));
+}
+
+// Integer-hashed 2D Gradient Noise (eliminates grid creases and blocky edges)
 float ValueNoise2D(float2 p)
 {
-    float2 i = floor(p);
-    float2 f = frac(p);
-    float2 u = f * f * (3.0 - 2.0 * f);
-    float a = Hash21(i);
-    float b = Hash21(i + float2(1.0, 0.0));
-    float c = Hash21(i + float2(0.0, 1.0));
-    float d = Hash21(i + float2(1.0, 1.0));
-    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+    float2 fl = floor(p);
+    int2 i = (int2)fl;
+    float2 f = p - fl;
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float n00 = dot(Grad2D(i + int2(0, 0)), f - float2(0.0, 0.0));
+    float n10 = dot(Grad2D(i + int2(1, 0)), f - float2(1.0, 0.0));
+    float n01 = dot(Grad2D(i + int2(0, 1)), f - float2(0.0, 1.0));
+    float n11 = dot(Grad2D(i + int2(1, 1)), f - float2(1.0, 1.0));
+
+    float nx0 = lerp(n00, n10, u.x);
+    float nx1 = lerp(n01, n11, u.x);
+    return saturate(lerp(nx0, nx1, u.y) * 0.72 + 0.5);
 }
 
-float CloudFBM(float2 p)
+float Hash31Int(int3 cell)
+{
+    uint h = HashUInt((uint)cell.x * 374761393u ^ (uint)cell.y * 668265263u ^ (uint)cell.z * 2147483647u);
+    return (float)(h & 0x00FFFFFFu) * (1.0 / 16777216.0);
+}
+
+float ValueNoise3D(float3 p)
+{
+    float3 fl = floor(p);
+    int3 i = (int3)fl;
+    float3 f = p - fl;
+    float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+    float n000 = Hash31Int(i + int3(0, 0, 0));
+    float n100 = Hash31Int(i + int3(1, 0, 0));
+    float n010 = Hash31Int(i + int3(0, 1, 0));
+    float n110 = Hash31Int(i + int3(1, 1, 0));
+    float n001 = Hash31Int(i + int3(0, 0, 1));
+    float n101 = Hash31Int(i + int3(1, 0, 1));
+    float n011 = Hash31Int(i + int3(0, 1, 1));
+    float n111 = Hash31Int(i + int3(1, 1, 1));
+
+    float nx00 = lerp(n000, n100, u.x);
+    float nx10 = lerp(n010, n110, u.x);
+    float nx01 = lerp(n001, n101, u.x);
+    float nx11 = lerp(n011, n111, u.x);
+
+    float nxy0 = lerp(nx00, nx10, u.y);
+    float nxy1 = lerp(nx01, nx11, u.y);
+    return lerp(nxy0, nxy1, u.z);
+}
+
+float CloudFBM2D(float2 p)
 {
     float v = 0.0;
     float amp = 0.5;
     for (int i = 0; i < 4; i++)
     {
         v += amp * ValueNoise2D(p);
-        p = p * 2.07 + float2(13.1, 7.7);
+        p = mul(CLOUD_ROT2, p) * 2.04 + float2(17.3, 9.2);
         amp *= 0.5;
     }
     return v;
 }
 
-float SampleCloudDensity(float2 cloudUV)
+float CloudDetail3D(float3 p)
 {
-    float c1 = CloudFBM(cloudUV);
-    float c2 = CloudFBM(cloudUV * 2.3 + float2(4.2, -2.7));
-    return smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
+    // Smooth 2-octave billowy noise without sharp abs-fold creases
+    float n0 = ValueNoise3D(p);
+    float b0 = smoothstep(0.15, 0.85, n0);
+    p = mul(CLOUD_ROT3, p) * 2.12 + float3(11.7, 5.3, 19.1);
+    float n1 = ValueNoise3D(p);
+    float b1 = smoothstep(0.15, 0.85, n1);
+    return b0 * 0.65 + b1 * 0.35;
 }
 
-// Photon-inspired cloud shadows projected from the sky layer onto world geometry
+// Precision-safe distance (km) from Earth surface to atmospheric shell at altKm
+float RaySphereShellKm(float rdY, float altKm)
+{
+    float r = EARTH_RADIUS_KM;
+    float b = r * rdY;
+    float num = 2.0 * r * altKm + altKm * altKm;
+    float disc = sqrt(b * b + num);
+    return num / max(disc + b, 1e-4);
+}
+
+// Rotated + domain-warped cumulus coverage field in km coordinates
+float SampleCloudCoverage(float2 posKm)
+{
+    float2 wind = float2(_TimeSec * 0.018, _TimeSec * 0.008);
+    float2 q = posKm * 0.14 + wind;
+
+    float2 warp = float2(
+        ValueNoise2D(q * 0.85 + float2(3.1, 7.4)),
+        ValueNoise2D(q * 0.85 + float2(11.7, 2.3))
+    ) - 0.5;
+
+    float baseNoise = CloudFBM2D(q + warp * 0.75);
+    return smoothstep(0.47, 0.78, baseNoise);
+}
+
+// 3D volumetric cumulus density at world position (km)
+float SampleCumulusDensity(float3 posKm, float heightFrac, bool highDetail)
+{
+    float coverage = SampleCloudCoverage(posKm.xz);
+    if (coverage <= 0.002) return 0.0;
+
+    // Flat cumulus base + rounded anvil/dome top
+    float hProfile = smoothstep(0.0, 0.16, heightFrac) * smoothstep(1.0, 0.30, heightFrac);
+    float density = coverage * hProfile;
+    if (density <= 0.002) return 0.0;
+
+    if (highDetail)
+    {
+        float3 wind3 = float3(_TimeSec * 0.022, 0.0, _TimeSec * 0.010);
+        float detail = CloudDetail3D(posKm * 0.58 + wind3);
+        float erodeStrength = lerp(0.28, 0.62, heightFrac);
+        density = saturate(density - (1.0 - detail) * erodeStrength * 0.75);
+    }
+
+    return density * 1.15;
+}
+
+// Cloud shadows projected from the cumulus layer onto world geometry
 float EvaluateCloudShadow(float3 worldPos, float3 sunDir)
 {
     float denom = max(sunDir.y, 0.20);
-    float cloudAlt = 420.0;
-    float2 projectedXZ = worldPos.xz + sunDir.xz * ((cloudAlt - worldPos.y) / denom);
-    float2 cloudUV = (projectedXZ / cloudAlt) * 0.65 + float2(_TimeSec * 0.004, _TimeSec * 0.002);
-    float density = SampleCloudDensity(cloudUV);
-    return lerp(1.0, 0.45, density);
+    float cloudAltMeters = CLOUD_BOTTOM_KM * 1000.0;
+    float2 projectedKm = (worldPos.xz + sunDir.xz * ((cloudAltMeters - worldPos.y) / denom)) * 0.001;
+    float density = SampleCloudCoverage(projectedKm);
+    return lerp(1.0, 0.42, density);
 }
 
 void BuildOrthonormalBasis(float3 n, out float3 t, out float3 b)
@@ -333,78 +457,245 @@ float HenyeyGreenstein(float cosTheta, float g)
 float3 EvaluateSunColor(float3 sunDir)
 {
     float elev = saturate(sunDir.y);
-    float opticalDepth = 1.0 / (elev + 0.14);
-    float3 extinction = float3(0.11, 0.26, 0.56);
-    float3 transmittance = exp(-extinction * (opticalDepth - 0.85) * 0.72);
-    return saturate(transmittance) * float3(1.85, 1.78, 1.68);
+    float opticalDepth = 1.0 / (elev + 0.13);
+    float3 extinction = float3(0.11, 0.27, 0.58);
+    float3 transmittance = exp(-extinction * (opticalDepth - 0.85) * 0.74);
+    return saturate(transmittance) * float3(1.90, 1.80, 1.68);
+}
+
+float3 EvaluateTwilightStars(float3 dir, float3 sunDir)
+{
+    float twilight = 1.0 - smoothstep(0.03, 0.17, sunDir.y);
+    float absY = abs(dir.y);
+    if (twilight <= 0.001 || absY <= 0.05) return float3(0.0, 0.0, 0.0);
+
+    float3 cell = floor(dir * 240.0);
+    float rnd = Hash31(cell);
+    float star = smoothstep(0.9965, 0.9998, rnd);
+    float3 starTint = lerp(float3(0.75, 0.85, 1.0), float3(1.0, 0.88, 0.72), frac(rnd * 97.3));
+    float horizonMask = smoothstep(0.05, 0.35, absY);
+    return starTint * (star * twilight * horizonMask * 1.4);
 }
 
 float3 EvaluateAtmosphere(float3 dir, float3 sunDir, bool includeSunDisk, bool includeClouds)
 {
     float cosTheta = dot(dir, sunDir);
+    float sunElev = saturate(sunDir.y);
     float3 sunTint = EvaluateSunColor(sunDir);
 
     float3 zenith  = _SkyZenithColor.rgb;
     float3 horizon = _SkyHorizonColor.rgb;
-    float3 ground  = _AbyssFogColor.rgb * 0.75;
 
-    float3 sky;
-    if (dir.y >= 0.0)
-    {
-        float h = pow(1.0 - saturate(dir.y), 2.6);
-        sky = lerp(zenith, horizon, h);
+    // Continuous full-sphere air mass (no seam at dir.y == 0)
+    float mu = saturate(abs(dir.y));
+    float airMass = 1.0 / (mu + 0.09);
+    float rayleighT = 1.0 - exp(-0.18 * (airMass - 0.92));
+    float horizonBand = pow(saturate(1.0 - mu), 4.5);
 
-        // Warm horizon band near sun azimuth (Photon-style golden scatter)
-        float sunAzimuth = pow(saturate(cosTheta * 0.5 + 0.5), 3.0);
-        sky += sunTint * (h * sunAzimuth * 0.22);
-    }
-    else
-    {
-        sky = lerp(horizon * 0.45, ground, saturate(-dir.y * 2.5));
-    }
+    float lowSun = 1.0 - smoothstep(0.05, 0.42, sunElev);
+    float3 ozoneZenith = zenith * lerp(float3(1.0, 1.0, 1.0), float3(0.72, 0.80, 1.12), lowSun * 0.65);
+    float3 sky = lerp(ozoneZenith, horizon, saturate(rayleighT));
 
-    // Dual-lobe Mie scattering (tight core + broad atmospheric halo)
-    float mieTight = HenyeyGreenstein(cosTheta, 0.82);
-    float mieBroad = HenyeyGreenstein(cosTheta, 0.42);
-    sky += sunTint * (mieTight * 0.18 + mieBroad * 0.12);
+    // Gentle nadir depth tint on lower hemisphere while staying continuous at horizon
+    float lowerMask = saturate(-dir.y * 1.4);
+    float3 lowerTint = lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.90, 0.96), lowerMask);
+    sky *= lowerTint;
 
-    if (includeClouds && dir.y > 0.02)
-    {
-        float2 cloudUV = (dir.xz / (dir.y + 0.14)) * 0.65 + float2(_TimeSec * 0.004, _TimeSec * 0.002);
-        float c1 = CloudFBM(cloudUV);
-        float c2 = CloudFBM(cloudUV * 2.3 + float2(4.2, -2.7));
-        float density = smoothstep(0.46, 0.78, c1 * 0.72 + c2 * 0.28);
-        float horizonFade = smoothstep(0.02, 0.22, dir.y);
-        density *= horizonFade * 0.84;
+    // Warm forward scatter glow along solar azimuth near horizon
+    float sunAzimuth = pow(saturate(cosTheta * 0.5 + 0.5), 3.0);
+    sky += sunTint * (horizonBand * sunAzimuth * lerp(0.18, 0.48, lowSun));
 
-        float2 sunOffset = sunDir.xz * 0.12;
-        float shadowSample = CloudFBM(cloudUV + sunOffset);
-        float cloudLit = saturate(1.0 - (shadowSample - c1) * 2.8);
+    // Belt of Venus (soft pink-violet anti-solar band at sunset/twilight)
+    float antiSun = pow(saturate(-cosTheta * 0.5 + 0.5), 2.0);
+    float venusBand = smoothstep(0.0, 0.14, mu) * (1.0 - smoothstep(0.14, 0.42, mu));
+    sky += float3(0.42, 0.20, 0.34) * (venusBand * antiSun * lowSun * 0.28);
 
-        // Silver-lining forward scatter on cloud edges near the sun
-        float silverLining = mieTight * 0.28 * (1.0 - density * 0.5);
-        float3 cloudDark = lerp(zenith * 0.52, horizon * 0.66, 0.48);
-        float3 cloudBright = sunTint * (0.85 + silverLining);
-        float3 cloudColor = lerp(cloudDark, cloudBright, cloudLit * 0.78 + 0.22);
+    // Subtle horizon atmospheric haze
+    sky = lerp(sky, horizon * 1.06, horizonBand * 0.22);
 
-        sky = lerp(sky, cloudColor, density);
-    }
+    // Multi-scale Mie forward scattering around the sun
+    float mieCore  = HenyeyGreenstein(cosTheta, 0.90);
+    float mieTight = HenyeyGreenstein(cosTheta, 0.76);
+    float mieBroad = HenyeyGreenstein(cosTheta, 0.38);
+    sky += sunTint * (mieCore * 0.045 + mieTight * 0.14 + mieBroad * 0.10);
 
     if (includeSunDisk)
     {
-        float disk = smoothstep(0.9991, 0.9997, cosTheta);
-        sky += sunTint * disk * 4.5;
+        sky += EvaluateTwilightStars(dir, sunDir);
+
+        float disk = smoothstep(0.99925, 0.99975, cosTheta);
+        float limb = lerp(0.72, 1.0, smoothstep(0.99925, 0.99995, cosTheta));
+        sky += sunTint * (disk * limb * 5.2);
     }
 
-    return sky;
+    return max(sky, 0.0);
 }
 
+// Full-sphere high-altitude wispy cirrus layer
+void BlendCirrusClouds(float3 rd, float3 sunDir, inout float3 skyColor)
+{
+    float absY = abs(rd.y);
+    if (absY <= 0.015) return;
+
+    float tCirrus = RaySphereShellKm(absY, CIRRUS_ALT_KM);
+    float2 hemiOffset = (rd.y < 0.0) ? float2(37.4, -21.8) : float2(0.0, 0.0);
+    float2 p = (rd.xz * tCirrus) * 0.045 + float2(_TimeSec * 0.005, -_TimeSec * 0.002) + hemiOffset;
+
+    float2 stretched = mul(CLOUD_ROT2, p) * float2(1.0, 2.6);
+    float2 warp = float2(
+        ValueNoise2D(stretched * 0.7 + float2(5.2, 1.3)),
+        ValueNoise2D(stretched * 0.7 + float2(2.8, 8.9))
+    ) - 0.5;
+
+    float c1 = CloudFBM2D(stretched + warp * 1.15);
+    float c2 = ValueNoise2D(stretched * 3.1 - warp * 0.8);
+    float density = smoothstep(0.54, 0.84, c1 * 0.78 + c2 * 0.22);
+
+    float horizonFade = smoothstep(0.015, 0.14, absY);
+    float lowerFade = (rd.y < 0.0) ? 0.75 : 1.0;
+    float alpha = density * horizonFade * lowerFade * 0.42;
+    if (alpha <= 0.001) return;
+
+    float cosTheta = dot(rd, sunDir);
+    float3 sunTint = EvaluateSunColor(sunDir);
+    float phase = 0.55 + HenyeyGreenstein(cosTheta, 0.65) * 1.4;
+    float3 cirrusAmbient = lerp(_SkyZenithColor.rgb, _SkyHorizonColor.rgb, 0.6) * 0.55;
+    float3 cirrusColor = sunTint * (0.45 * phase) + cirrusAmbient;
+
+    skyColor = lerp(skyColor, cirrusColor, alpha);
+}
+
+// Full-sphere 3D volumetric cumulus raymarching
+float3 EvaluateSkyWithClouds(float3 rd, float3 sunDir, uint2 pixel)
+{
+    float3 skyColor = EvaluateAtmosphere(rd, sunDir, true, false);
+    BlendCirrusClouds(rd, sunDir, skyColor);
+
+    float absY = abs(rd.y);
+    if (absY <= 0.008) return skyColor;
+
+    bool isLower = (rd.y < 0.0);
+    float3 marchDir = float3(rd.x, absY, rd.z);
+    float3 hemiShift = isLower ? float3(19.3, 0.0, -13.7) : float3(0.0, 0.0, 0.0);
+
+    float tStart = RaySphereShellKm(absY, CLOUD_BOTTOM_KM);
+    float tEnd   = RaySphereShellKm(absY, CLOUD_TOP_KM);
+    float marchDist = min(tEnd - tStart, 24.0);
+    if (marchDist <= 0.05) return skyColor;
+
+    const int STEPS = 12;
+    float stepLen = marchDist / float(STEPS);
+
+    float jitter = IGN(float2(pixel));
+    float t = tStart + jitter * stepLen;
+
+    float cosTheta = dot(rd, sunDir);
+    float phaseFwd  = HenyeyGreenstein(cosTheta, 0.74);
+    float phaseBack = HenyeyGreenstein(cosTheta, -0.25);
+    float phaseIso  = 1.0 / (4.0 * PI_VAL);
+    float phase = lerp(lerp(phaseFwd, phaseBack, 0.24), phaseIso, 0.22) * 3.8;
+
+    float3 sunColor = EvaluateSunColor(sunDir) * 1.55;
+    float3 ambientTop = lerp(_SkyZenithColor.rgb, _SkyHorizonColor.rgb, 0.45) * 0.78;
+    float3 ambientBot = lerp(_SkyZenithColor.rgb * 0.48, _SkyHorizonColor.rgb * 0.52, 0.42);
+
+    float transmittance = 1.0;
+    float3 scattered = float3(0.0, 0.0, 0.0);
+    float weightedDist = 0.0;
+    float weightSum = 0.0;
+
+    float3 sunStepDir = normalize(float3(sunDir.x, max(sunDir.y, 0.12), sunDir.z));
+
+    [loop]
+    for (int i = 0; i < STEPS; i++)
+    {
+        if (transmittance < 0.03) break;
+
+        float3 posKm = marchDir * t;
+        float altKm = length(posKm + float3(0.0, EARTH_RADIUS_KM, 0.0)) - EARTH_RADIUS_KM;
+        float hFrac = saturate((altKm - CLOUD_BOTTOM_KM) / (CLOUD_TOP_KM - CLOUD_BOTTOM_KM));
+
+        float density = SampleCumulusDensity(posKm + hemiShift, hFrac, true);
+        if (density > 0.004)
+        {
+            float sunOd = 0.0;
+            float3 sp0 = posKm + sunStepDir * 0.35;
+            float sAlt0 = length(sp0 + float3(0.0, EARTH_RADIUS_KM, 0.0)) - EARTH_RADIUS_KM;
+            if (sAlt0 <= CLOUD_TOP_KM)
+            {
+                float sH0 = saturate((sAlt0 - CLOUD_BOTTOM_KM) / (CLOUD_TOP_KM - CLOUD_BOTTOM_KM));
+                sunOd += SampleCumulusDensity(sp0 + hemiShift, sH0, false) * 0.55;
+            }
+
+            float3 sp1 = posKm + sunStepDir * 1.05;
+            float sAlt1 = length(sp1 + float3(0.0, EARTH_RADIUS_KM, 0.0)) - EARTH_RADIUS_KM;
+            if (sAlt1 <= CLOUD_TOP_KM)
+            {
+                float sH1 = saturate((sAlt1 - CLOUD_BOTTOM_KM) / (CLOUD_TOP_KM - CLOUD_BOTTOM_KM));
+                sunOd += SampleCumulusDensity(sp1 + hemiShift, sH1, false) * 1.15;
+            }
+
+            float ms0 = exp(-sunOd * 1.55);
+            float ms1 = exp(-sunOd * 0.42) * 0.58;
+            float ms2 = exp(-sunOd * 0.11) * 0.24;
+            float directAtten = max(ms0, max(ms1, ms2));
+
+            float powder = 1.0 - 0.55 * exp(-density * 3.2);
+            float directEnergy = directAtten * lerp(1.0, powder, saturate(0.75 - cosTheta * 0.45));
+
+            float3 directLight = sunColor * (directEnergy * phase);
+            float3 ambientLight = lerp(ambientBot, ambientTop, 0.22 + 0.78 * hFrac) * lerp(0.55, 1.0, exp(-density * 1.4));
+
+            float sigmaT = density * 1.40;
+            float3 stepRadiance = (directLight + ambientLight) * sigmaT;
+            float stepTrans = exp(-sigmaT * stepLen);
+            float3 integ = (stepRadiance - stepRadiance * stepTrans) / max(sigmaT, 1e-4);
+
+            scattered += transmittance * integ;
+            weightedDist += t * (1.0 - stepTrans) * transmittance;
+            weightSum += (1.0 - stepTrans) * transmittance;
+            transmittance *= stepTrans;
+        }
+
+        t += stepLen;
+    }
+
+    if (weightSum > 1e-4)
+    {
+        float avgDistKm = weightedDist / weightSum;
+        float cloudAlpha = 1.0 - transmittance;
+        float horizonFade = smoothstep(0.008, 0.085, absY);
+        float aerialFade = exp(-avgDistKm * 0.015) * horizonFade;
+
+        float3 cloudOnly = scattered / max(cloudAlpha, 1e-4);
+        float3 horizonTint = EvaluateAtmosphere(normalize(float3(rd.x, (isLower ? -1.0 : 1.0) * max(absY, 0.03), rd.z)), sunDir, false, false);
+        cloudOnly = lerp(horizonTint, cloudOnly, aerialFade);
+
+        skyColor = lerp(skyColor, cloudOnly, cloudAlpha * horizonFade);
+    }
+
+    return max(skyColor, 0.0);
+}
+
+// Smooth full-sphere sky for 1spp GI and diffuse reflections
 float3 EvaluateGISky(float3 dir, float3 sunDir)
 {
-    float3 sky = EvaluateAtmosphere(dir, sunDir, false, false);
+    float3 zenith  = _SkyZenithColor.rgb;
+    float3 horizon = _SkyHorizonColor.rgb;
+
+    float h = pow(saturate(1.0 - abs(dir.y)), 2.2);
+    float3 sky = lerp(zenith, horizon, h);
+    if (dir.y < 0.0)
+    {
+        sky *= lerp(1.0, 0.80, saturate(-dir.y * 1.4));
+    }
+
+    float sunAlign = saturate(dot(dir, sunDir) * 0.5 + 0.5);
+    sky += EvaluateSunColor(sunDir) * (sunAlign * sunAlign * 0.08);
+
     float luma = LuminanceRGB(sky);
     float3 muted = lerp(float3(luma, luma, luma), sky, 0.42);
-    return muted * 0.34;
+    return max(muted * 0.34, 0.0);
 }
 
 float3 EvaluateAlbedo(float3 worldPos, float3 normal, int3 cell, bool isVoxel)
@@ -684,53 +975,100 @@ bool TracePrimary(float3 ro, float3 rd, float maxDist, float voxelSize, float lo
 
 float TraceSoftShadow(float3 ro, float3 rd, float maxDist, float k)
 {
+    // If the biased shadow origin itself is inside solid geometry, keep it shadowed
+    if (FractalSDF(ro) <= 0.0) return 0.0;
+
     float res = 1.0;
-    float t = 0.05;
+    float t = 0.04;
+    float lastH = 1.0;
 
     [loop]
-    for (int i = 0; i < 48; i++)
+    for (int i = 0; i < 36; i++)
     {
-        if (t >= maxDist) break;
+        if (t >= maxDist) return smoothstep(0.0, 1.0, saturate(res));
         float h = FractalSDF(ro + rd * t);
+        lastH = h;
         if (h < 0.008) return 0.0;
 
         res = min(res, k * h / t);
-        t += clamp(h * 0.85, 0.04, 12.0);
+        t += clamp(h * 0.82, max(0.035, t * 0.008), 14.0);
     }
-    return smoothstep(0.0, 1.0, saturate(res));
+
+    // Prevent grazing rays that exhaust iterations inside deep shafts from leaking light
+    if (lastH < 0.12) return 0.0;
+    float progress = smoothstep(0.0, maxDist * 0.65, t);
+    return smoothstep(0.0, 1.0, saturate(res * progress));
 }
 
 float ComputeHighFreqAO(float3 pos, float3 normal)
 {
     float occ = 0.0;
     float weight = 1.0;
-    for (int i = 1; i <= 5; i++)
+    for (int i = 1; i <= 3; i++)
     {
-        float h = _VoxelSize * (0.6 * float(i) * float(i) * 0.5 + 0.5);
+        float h = _VoxelSize * (0.75 * float(i) * float(i) + 0.25);
         float d = FractalSDF(pos + normal * h);
         occ += max(0.0, h - d) * weight / h;
-        weight *= 0.58;
+        weight *= 0.55;
     }
-    return clamp(1.0 - occ * 0.48, 0.26, 1.0);
+    return clamp(1.0 - occ * 0.58, 0.26, 1.0);
 }
 
-bool TraceSecondarySDF(float3 ro, float3 rd, float maxDist, out float hitT)
+bool TraceSecondarySDF(float3 ro, float3 rd, float maxDist, out float hitT, out float hitD)
 {
     hitT = 0.0;
-    float t = _VoxelSize * 0.8;
+    hitD = 0.0;
+    float t = _VoxelSize * 0.45;
     [loop]
-    for (int i = 0; i < 28; i++)
+    for (int i = 0; i < 20; i++)
     {
         if (t >= maxDist) return false;
         float d = FractalSDF(ro + rd * t);
-        if (d < max(0.05, t * 0.01))
+        if (d < max(0.04, t * 0.012))
         {
             hitT = t;
+            hitD = d;
             return true;
         }
-        t += max(d * 0.9, _VoxelSize * 0.5);
+        t += max(d * 0.82, _VoxelSize * 0.35);
     }
     return false;
+}
+
+// NaN-safe 3-tap forward-difference normal
+float3 CalcBounceNormal(float3 p, float centerD, float eps, float3 fallbackNormal)
+{
+    float3 g = float3(
+        FractalSDF(p + float3(eps, 0.0, 0.0)) - centerD,
+        FractalSDF(p + float3(0.0, eps, 0.0)) - centerD,
+        FractalSDF(p + float3(0.0, 0.0, eps)) - centerD
+    );
+    float lenSq = dot(g, g);
+    return (lenSq > 1e-10) ? (g * rsqrt(lenSq)) : fallbackNormal;
+}
+
+// Safe 10-step sphere trace for 1-bounce GI shadow (starts inside 1 voxel to block thin walls)
+float EstimateBounceSunVis(float3 p, float3 sunDir)
+{
+    if (FractalSDF(p) <= 0.0) return 0.0;
+
+    float t = _VoxelSize * 0.35;
+    float vis = 1.0;
+    float lastD = 1.0;
+
+    [loop]
+    for (int i = 0; i < 10; i++)
+    {
+        float d = FractalSDF(p + sunDir * t);
+        lastD = d;
+        if (d < 0.015) return 0.0;
+        vis = min(vis, saturate(d / (0.18 * t)));
+        t += clamp(d * 0.82, _VoxelSize * 0.35, 8.0);
+        if (t > 40.0) return vis;
+    }
+
+    if (lastD < 0.12) return 0.0;
+    return vis * smoothstep(0.0, 24.0, t);
 }
 
 float TraceVolumetricSunVis(float3 p, float3 sunDir)
@@ -738,13 +1076,13 @@ float TraceVolumetricSunVis(float3 p, float3 sunDir)
     float t = 1.5;
     float vis = 1.0;
     [loop]
-    for (int i = 0; i < 14; i++)
+    for (int i = 0; i < 10; i++)
     {
         float d = FractalSDF(p + sunDir * t);
         if (d < 0.05) return 0.0;
-        vis = min(vis, saturate(d / (0.18 * t)));
-        t += clamp(d * 1.15, 2.5, 26.0);
-        if (t > 160.0) break;
+        vis = min(vis, saturate(d / (0.20 * t)));
+        t += clamp(d * 0.90, 2.0, 26.0);
+        if (t > 140.0) break;
     }
     return vis;
 }
@@ -753,16 +1091,16 @@ float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uin
 {
     if (_VolumetricIntensity <= 0.001) return float3(0.0, 0.0, 0.0);
 
-    float maxTrace = min(hitT, 220.0);
+    float maxTrace = min(hitT, 180.0);
     if (maxTrace < 2.0) return float3(0.0, 0.0, 0.0);
 
-    const int STEPS = 10;
-    float jitter = SpatiotemporalNoise(pixel, _FrameIndex, 3).x;
+    const int STEPS = 6;
+    float jitter = IGN(float2(pixel));
     float cosTheta = dot(rd, sunDir);
-    // Dual-lobe phase function (Photon-inspired crisp forward shafts + soft ambient fill)
     float phase = lerp(HenyeyGreenstein(cosTheta, 0.76), HenyeyGreenstein(cosTheta, 0.25), 0.30);
 
     float3 sunColor = EvaluateSunColor(sunDir);
+    float rayCloudShadow = EvaluateCloudShadow(ro + rd * (maxTrace * 0.45), sunDir);
 
     float3 scatter = float3(0.0, 0.0, 0.0);
     float prevT = 0.0;
@@ -779,7 +1117,7 @@ float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uin
 
         float3 p = ro + rd * tSample;
         float heightDensity = 0.35 + 0.95 * saturate((-p.y + 12.0) / 110.0);
-        float vis = TraceVolumetricSunVis(p, sunDir) * EvaluateCloudShadow(p, sunDir);
+        float vis = TraceVolumetricSunVis(p, sunDir) * rayCloudShadow;
         float transmittance = exp(-tSample * _FogDensity * 1.2);
 
         scatter += sunColor * (vis * phase * heightDensity * transmittance * dt);
@@ -788,8 +1126,117 @@ float3 ComputeVolumetricFog(float3 ro, float3 rd, float hitT, float3 sunDir, uin
     return scatter * (_FogDensity * 1.20 * _VolumetricIntensity);
 }
 
+// Tetrahedron 4-tap smooth SDF normal + free mean curvature estimate
+float3 CalcSmoothSdfNormalAndCurvature(
+    float3 p,
+    float eps,
+    float3 fallbackNormal,
+    out float curvature,
+    out float centerSdf)
+{
+    centerSdf = FractalSDF(p);
+    const float2 k = float2(1.0, -1.0);
+    float d0 = FractalSDF(p + k.xyy * eps);
+    float d1 = FractalSDF(p + k.yyx * eps);
+    float d2 = FractalSDF(p + k.yxy * eps);
+    float d3 = FractalSDF(p + k.xxx * eps);
+
+    float3 n = k.xyy * d0 + k.yyx * d1 + k.yxy * d2 + k.xxx * d3;
+    float lenSq = dot(n, n);
+    float3 normal = (lenSq > 1e-10) ? (n * rsqrt(lenSq)) : fallbackNormal;
+
+    // Positive on convex ridges, negative inside concave crevices
+    float avgD = (d0 + d1 + d2 + d3) * 0.25;
+    curvature = clamp(((avgD - centerSdf) / max(eps, 1e-4)) * 4.0, -1.0, 1.0);
+    return normal;
+}
+
+// Medium-to-large scale AO for smooth natural worlds (same 3-tap cost as ComputeHighFreqAO)
+float ComputeSmoothCavityAO(float3 pos, float3 normal)
+{
+    float occ = 0.0;
+    float h0 = _VoxelSize * 2.5;
+    float h1 = _VoxelSize * 7.5;
+    float h2 = _VoxelSize * 18.0;
+
+    occ += max(0.0, h0 - FractalSDF(pos + normal * h0)) / h0 * 0.50;
+    occ += max(0.0, h1 - FractalSDF(pos + normal * h1)) / h1 * 0.35;
+    occ += max(0.0, h2 - FractalSDF(pos + normal * h2)) / h2 * 0.25;
+
+    return clamp(pow(saturate(1.0 - occ * 1.10), 1.45), 0.14, 1.0);
+}
+
+// Procedural strata (World 2) & sharp ridged cavern rock (World 3) micro-detail
+void ApplySmoothSurfaceDetail(
+    float3 pos,
+    float hitT,
+    int terrainType,
+    inout float3 detailNormal,
+    inout float3 albedo,
+    inout float roughness)
+{
+    if (terrainType == 1)
+    {
+        float detailFade = 1.0 - smoothstep(40.0, 110.0, hitT);
+
+        // World 2: Sandstone sedimentary strata
+        float warp = ValueNoise3D(pos * 0.14) * 2.2;
+        float strataCoord = pos.y * 1.85 + warp;
+        float strataWave = sin(strataCoord * 3.14159265) * 0.5 + 0.5;
+        float strataFine = ValueNoise3D(float3(pos.x * 0.35, strataCoord * 1.4, pos.z * 0.35));
+
+        albedo *= lerp(0.82, 1.12, strataWave * 0.62 + strataFine * 0.38);
+        roughness = lerp(0.74, 0.44, strataFine);
+
+        if (detailFade > 0.01)
+        {
+            float3 sp = float3(pos.x * 0.65, pos.y * 2.3, pos.z * 0.65);
+            float e = 0.08;
+            float c0 = ValueNoise3D(sp);
+            float3 grad = float3(
+                ValueNoise3D(sp + float3(e, 0.0, 0.0)) - c0,
+                ValueNoise3D(sp + float3(0.0, e, 0.0)) - c0,
+                ValueNoise3D(sp + float3(0.0, 0.0, e)) - c0
+            ) / e;
+            grad -= detailNormal * dot(grad, detailNormal);
+            detailNormal = normalize(detailNormal - grad * (0.07 * detailFade));
+        }
+    }
+    else
+    {
+        // World 3: Natural multi-octave rock relief (no abs-fold maze pattern)
+        float detailFade = 1.0 - smoothstep(60.0, 180.0, hitT);
+
+        float3 p0 = pos * 0.22;
+        float3 p1 = mul(CLOUD_ROT3, pos * 0.72) + float3(11.3, 5.7, 19.1);
+        float3 p2 = mul(CLOUD_ROT3, p1 * 2.15) + float3(4.1, 13.9, 7.3);
+
+        float nMacro = ValueNoise3D(p0);
+        float nMid   = ValueNoise3D(p1);
+        float nFine  = ValueNoise3D(p2);
+
+        float rockMask = saturate(nMacro * 0.45 + nMid * 0.35 + nFine * 0.20);
+        albedo *= lerp(0.72, 1.16, rockMask);
+        roughness = lerp(0.74, 0.30, saturate(nMacro * 0.6 + nMid * 0.4));
+
+        if (detailFade > 0.01)
+        {
+            float3 sp = p1 * 1.15;
+            float e = 0.09;
+            float c0 = ValueNoise3D(sp) * 0.65 + ValueNoise3D(sp * 2.1) * 0.35;
+            float cx = ValueNoise3D(sp + float3(e, 0.0, 0.0)) * 0.65 + ValueNoise3D((sp + float3(e, 0.0, 0.0)) * 2.1) * 0.35;
+            float cy = ValueNoise3D(sp + float3(0.0, e, 0.0)) * 0.65 + ValueNoise3D((sp + float3(0.0, e, 0.0)) * 2.1) * 0.35;
+            float cz = ValueNoise3D(sp + float3(0.0, 0.0, e)) * 0.65 + ValueNoise3D((sp + float3(0.0, 0.0, e)) * 2.1) * 0.35;
+
+            float3 grad = float3(cx - c0, cy - c0, cz - c0) / e;
+            grad -= detailNormal * dot(grad, detailNormal);
+            detailNormal = normalize(detailNormal - grad * (0.065 * detailFade));
+        }
+    }
+}
+
 // =========================================================================
-// Kernel 0: Primary Raymarch + Photon-style Direct/GGX/CloudShadow + 1spp GI
+// Kernel 0: Primary Raymarch + High-Contrast Smooth Shading + Firefly-Safe GI
 // =========================================================================
 [numthreads(8, 8, 1)]
 void CSRaymarch(uint3 id : SV_DispatchThreadID)
@@ -801,11 +1248,15 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
     float3 ro, rd;
     GetPrimaryRay(id.xy, _InvViewProj, ro, rd);
 
+    bool smoothWorld = (_TerrainType != 0);
+    // Keep _LodDistance as-is, or set (smoothWorld ? 0.0 : _LodDistance) for full smooth silhouette
+    float effectiveLodDist = _LodDistance;
+
     float hitT;
     float3 hitNormal;
     int3 hitCell;
     bool hitVoxel;
-    bool hit = TracePrimary(ro, rd, _MaxDistance, _VoxelSize, _LodDistance, hitT, hitNormal, hitCell, hitVoxel);
+    bool hit = TracePrimary(ro, rd, _MaxDistance, _VoxelSize, effectiveLodDist, hitT, hitNormal, hitCell, hitVoxel);
 
     if (!hit)
     {
@@ -821,75 +1272,109 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
     float3 sunDir = normalize(_SunDir.xyz);
     float3 sunColor = EvaluateSunColor(sunDir);
 
-    float3 albedo = EvaluateAlbedo(hitPos, hitNormal, hitCell, hitVoxel);
-    float edgeFactor = ComputeVoxelEdgeFactor(hitPos, hitNormal, hitVoxel);
-    float contactAO = ComputeHighFreqAO(hitPos, hitNormal);
+    float3 geomNormal = hitNormal;
+    float3 shadingPos = hitPos;
+    float curvature = 0.0;
+
+    if (smoothWorld)
+    {
+        float sdfAtHit = 0.0;
+        float curvEps = (_TerrainType == 2) ? (_VoxelSize * 1.9) : (_VoxelSize * 0.95);
+        geomNormal = CalcSmoothSdfNormalAndCurvature(hitPos, curvEps, hitNormal, curvature, sdfAtHit);
+        if (hitVoxel && sdfAtHit < 0.0)
+        {
+            shadingPos = hitPos + geomNormal * (-sdfAtHit + _VoxelSize * 0.12);
+        }
+    }
+
+    float3 albedo = EvaluateAlbedo(hitPos, geomNormal, hitCell, hitVoxel && !smoothWorld);
+    float roughness = (_TerrainType == 0) ? 0.48 : 0.62;
+    float3 detailNormal = geomNormal;
+
+    float contactAO = smoothWorld
+        ? ComputeSmoothCavityAO(shadingPos, geomNormal)
+        : ComputeHighFreqAO(shadingPos, geomNormal);
+
+    float edgeFactor = smoothWorld ? 0.0 : ComputeVoxelEdgeFactor(hitPos, hitNormal, hitVoxel);
+
+    if (smoothWorld)
+    {
+        ApplySmoothSurfaceDetail(hitPos, hitT, _TerrainType, detailNormal, albedo, roughness);
+
+        // Curvature contrast: darken crevices, lift sunlit ridges
+        float cavity = saturate(-curvature);
+        float ridge = saturate(curvature);
+        contactAO = clamp(contactAO * (1.0 - cavity * 0.45), 0.10, 1.0);
+        albedo *= (1.0 + ridge * 0.16 - cavity * 0.14);
+        roughness = clamp(roughness - ridge * 0.10 + cavity * 0.12, 0.24, 0.85);
+    }
 
     float3 viewDir = -rd;
-    float ndotl = saturate(dot(hitNormal, sunDir));
-    float ndotv = max(dot(hitNormal, viewDir), 0.001);
+    float ndotl = saturate(dot(detailNormal, sunDir));
+    float ndotv = max(dot(detailNormal, viewDir), 0.001);
 
     float shadow = 0.0;
     if (ndotl > 0.0)
     {
-        float3 shadowOrigin = hitPos + hitNormal * (_VoxelSize * 0.55) + sunDir * (_VoxelSize * 0.15);
-        shadow = TraceSoftShadow(shadowOrigin, sunDir, 220.0, _ShadowSharpness);
-        shadow *= EvaluateCloudShadow(hitPos, sunDir);
+        float shadowBias = smoothWorld ? (_VoxelSize * 0.75) : (_VoxelSize * 0.30);
+        float sunBias = smoothWorld ? (_VoxelSize * 0.35) : 0.0;
+        float3 shadowOrigin = shadingPos + geomNormal * shadowBias + sunDir * sunBias;
+        shadow = TraceSoftShadow(shadowOrigin, sunDir, 150.0, _ShadowSharpness);
+        shadow *= EvaluateCloudShadow(shadingPos, sunDir);
     }
 
-    // Photon-inspired PBR response: Burley diffuse + GGX specular + subtle Fresnel sky reflection
-    float roughness = (_TerrainType == 0) ? 0.48 : 0.62;
     float3 halfVec = normalize(sunDir + viewDir);
-    float ndoth = saturate(dot(hitNormal, halfVec));
+    float ndoth = saturate(dot(detailNormal, halfVec));
     float vdoth = saturate(dot(viewDir, halfVec));
 
     float fd90 = 0.5 + 2.0 * roughness * vdoth * vdoth;
-    float fl = pow(1.0 - ndotl, 5.0);
-    float fv = pow(1.0 - ndotv, 5.0);
+    float fl = pow(saturate(1.0 - ndotl), 5.0);
+    float fv = pow(saturate(1.0 - ndotv), 5.0);
     float burleyDiff = (1.0 + (fd90 - 1.0) * fl) * (1.0 + (fd90 - 1.0) * fv);
 
     float D = DistributionGGX(ndoth, roughness);
     float G = GeometrySmithApprox(ndotv, ndotl, roughness);
-    float F = 0.04 + 0.96 * pow(1.0 - vdoth, 5.0);
+    float F = 0.04 + 0.96 * pow(saturate(1.0 - vdoth), 5.0);
     float spec = (D * G * F) / max(4.0 * ndotv * ndotl, 0.05);
-    spec = min(spec, 1.5) * ndotl * shadow;
+    spec = min(spec, 1.35) * ndotl * shadow;
 
-    // Subtle directional edge sheen on near voxels
-    float edgeBoost = 1.0 + edgeFactor * (0.07 * ndotl * shadow + 0.03);
+    float edgeBoost = 1.0 + edgeFactor * (0.06 * ndotl * shadow);
+    float sunGain = smoothWorld ? 1.25 : 1.0;
 
-    // Grazing-angle sky reflection (gives shadows crisp material presence without washing them out)
-    float3 reflDir = reflect(rd, hitNormal);
-    float skyFresnel = (0.03 + 0.20 * fv) * (1.0 - roughness * 0.55);
-    float3 skySpec = EvaluateAtmosphere(reflDir, sunDir, false, false) * (skyFresnel * contactAO * 0.42);
+    float3 reflDir = reflect(rd, detailNormal);
+    float skyFresnel = (0.03 + 0.18 * fv) * (1.0 - roughness * 0.55);
+    float skyAO = smoothWorld ? (contactAO * contactAO) : contactAO;
+    float3 skySpec = EvaluateGISky(reflDir, sunDir) * (skyFresnel * skyAO * 1.10);
 
-    float3 directIrradiance = sunColor * (ndotl * shadow * burleyDiff * edgeBoost + spec * 0.85) + skySpec;
+    float3 directIrradiance = sunColor * sunGain * (ndotl * shadow * burleyDiff * edgeBoost + spec * 0.90) + skySpec;
+    if (any(isinf(directIrradiance)))
+    {
+        directIrradiance = float3(0.0, 0.0, 0.0);
+    }
 
-    // 1spp Diffuse GI (sky visibility + 1-bounce sunlight bleed)
+    // Firefly-safe 1spp Diffuse GI
     float3 giIrradiance = float3(0.0, 0.0, 0.0);
     if (_EnableGI != 0)
     {
         float2 giNoise = SpatiotemporalNoise(id.xy, _FrameIndex, 2);
-        float3 giDir = SampleCosineHemisphere(hitNormal, giNoise);
-        float3 giOrigin = hitPos + hitNormal * (_VoxelSize * 0.55);
+        float3 giDir = SampleCosineHemisphere(geomNormal, giNoise);
+        float3 giOrigin = shadingPos + geomNormal * (_VoxelSize * 0.42);
 
         float bounceT;
-        if (TraceSecondarySDF(giOrigin, giDir, 72.0, bounceT))
+        float bounceD;
+        if (TraceSecondarySDF(giOrigin, giDir, 48.0, bounceT, bounceD))
         {
             float3 bouncePos = giOrigin + giDir * bounceT;
-            float3 bounceNormal = CalcSDFNormal(bouncePos, _VoxelSize * 1.2);
+            float3 bounceNormal = CalcBounceNormal(bouncePos, bounceD, _VoxelSize * 1.2, -giDir);
             float3 bounceAlbedo = EvaluateAlbedo(bouncePos, bounceNormal, int3(0, 0, 0), false);
 
             float bounceNdotL = saturate(dot(bounceNormal, sunDir));
-            float bounceShadow = 0.0;
-            if (bounceNdotL > 0.0)
-            {
-                float dummyT;
-                bounceShadow = TraceSecondarySDF(bouncePos + bounceNormal * (_VoxelSize * 0.6), sunDir, 96.0, dummyT) ? 0.0 : 1.0;
-                bounceShadow *= EvaluateCloudShadow(bouncePos, sunDir);
-            }
+            float bounceShadow = (bounceNdotL > 0.0)
+                ? EstimateBounceSunVis(bouncePos + bounceNormal * (_VoxelSize * 0.35), sunDir)
+                : 0.0;
 
             float3 bounceSky = EvaluateGISky(bounceNormal, sunDir) * 0.45;
-            float3 bounceRadiance = bounceAlbedo * (sunColor * bounceNdotL * bounceShadow * 0.62 + bounceSky);
+            float3 bounceRadiance = bounceAlbedo * (sunColor * bounceNdotL * bounceShadow * 0.55 + bounceSky);
             giIrradiance = bounceRadiance * _GIIntensity;
         }
         else
@@ -899,7 +1384,23 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
     }
     else
     {
-        giIrradiance = EvaluateGISky(hitNormal, sunDir) * 0.85;
+        giIrradiance = EvaluateGISky(geomNormal, sunDir) * 0.85;
+    }
+
+    if (any(isinf(giIrradiance)))
+    {
+        giIrradiance = float3(0.0, 0.0, 0.0);
+    }
+    float giLuma = LuminanceRGB(giIrradiance);
+    if (giLuma > 2.0)
+    {
+        giIrradiance *= (2.0 / giLuma);
+    }
+
+    // Keep shadow crevices crisp in smooth worlds
+    if (smoothWorld)
+    {
+        giIrradiance *= lerp(0.55, 1.0, contactAO);
     }
 
     float4 clipPos = mul(_GpuViewProj, float4(hitPos, 1.0));
@@ -910,15 +1411,16 @@ void CSRaymarch(uint3 id : SV_DispatchThreadID)
     deviceDepth = clamp(deviceDepth, 0.0, 0.99999);
 #endif
 
-    _DirectAOOut[id.xy] = float4(directIrradiance, contactAO);
-    _RawGIOut[id.xy] = float4(giIrradiance, 1.0);
+    _DirectAOOut[id.xy] = float4(max(directIrradiance, 0.0), contactAO);
+    _RawGIOut[id.xy] = float4(max(giIrradiance, 0.0), 1.0);
     _AlbedoOut[id.xy] = float4(albedo, hitT);
-    _NormalDepthOut[id.xy] = float4(hitNormal, hitT);
+    // Store smooth geomNormal for Temporal/A-Trous stability
+    _NormalDepthOut[id.xy] = float4(geomNormal, hitT);
     _ResultDepthOut[id.xy] = deviceDepth;
 }
 
 // =========================================================================
-// Kernel 1: Temporal Reprojection (GI Channel Only)
+// Kernel 1: Temporal Reprojection (GI Channel Only, NaN & Firefly Clamped)
 // =========================================================================
 [numthreads(8, 8, 1)]
 void CSTemporal(uint3 id : SV_DispatchThreadID)
@@ -935,6 +1437,7 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
     }
 
     float3 currGI = _RawGIIn.Load(int3(id.xy, 0)).rgb;
+    if (any(isinf(currGI))) currGI = float3(0.0, 0.0, 0.0);
 
     if (_ResetHistory != 0)
     {
@@ -988,7 +1491,10 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
             float wy = (dy == 0) ? (1.0 - fracPix.y) : fracPix.y;
             float w = wx * wy;
 
-            accumHistory += _PrevHistoryIn.Load(int3(p, 0)) * w;
+            float4 hSample = _PrevHistoryIn.Load(int3(p, 0));
+            if (any(isinf(hSample))) continue;
+
+            accumHistory += hSample * w;
             weightSum += w;
         }
     }
@@ -1014,6 +1520,8 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
             if (nND.w <= 0.0 || dot(currND.xyz, nND.xyz) < 0.88) continue;
 
             float3 c = _RawGIIn.Load(int3(np, 0)).rgb;
+            if (any(isinf(c))) continue;
+
             m1 += c;
             m2 += c * c;
             validCount += 1.0;
@@ -1026,14 +1534,14 @@ void CSTemporal(uint3 id : SV_DispatchThreadID)
         float3 mean = m1 / validCount;
         float3 variance = max(m2 / validCount - mean * mean, float3(0.0, 0.0, 0.0));
         float3 sigma = sqrt(variance);
-        clampedPrev = clamp(prevHist.rgb, mean - sigma * 2.5, mean + sigma * 2.5);
+        clampedPrev = clamp(prevHist.rgb, max(mean - sigma * 1.6, 0.0), mean + sigma * 1.6);
     }
 
     float newCount = min(prevHist.a + 1.0, 24.0);
     float alpha = max(1.0 / newCount, _TemporalBlend);
     float3 blended = lerp(clampedPrev, currGI, alpha);
 
-    _HistoryOut[id.xy] = float4(blended, newCount);
+    _HistoryOut[id.xy] = float4(max(blended, 0.0), newCount);
 }
 
 // =========================================================================
@@ -1123,8 +1631,11 @@ void CSResolve(uint3 id : SV_DispatchThreadID)
             return;
         }
 
-        float3 skyColor = EvaluateAtmosphere(rd, sunDir, true, true);
-        skyColor += ComputeVolumetricFog(ro, rd, 220.0, sunDir, id.xy) * 0.45;
+        float3 skyColor = EvaluateSkyWithClouds(rd, sunDir, id.xy);
+        if (abs(rd.y) < 0.25)
+        {
+            skyColor += ComputeVolumetricFog(ro, rd, 140.0, sunDir, id.xy) * 0.35;
+        }
         _PreSharpColorOut[id.xy] = float4(max(skyColor, 0.0), 1.0);
         return;
     }

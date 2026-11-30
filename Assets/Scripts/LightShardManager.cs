@@ -60,6 +60,8 @@ public class LightShardManager : MonoBehaviour
     private TextMeshProUGUI toastText;
     private CanvasGroup toastGroup;
 
+    private SfxManager sfxManager;
+
     private void Awake()
     {
         if (playerController == null) playerController = FindFirstObjectByType<PlayerController>();
@@ -73,6 +75,8 @@ public class LightShardManager : MonoBehaviour
 
         CreateMaterials();
         BuildHUD();
+
+        sfxManager = FindFirstObjectByType<SfxManager>();
     }
 
     private void OnEnable()
@@ -227,6 +231,8 @@ public class LightShardManager : MonoBehaviour
         Destroy(beamObj.GetComponent<Collider>());
         beamObj.GetComponent<Renderer>().sharedMaterial = beamMat;
 
+        sfxManager?.AttachShardAmbience(root);
+
         shards.Add(new ShardInstance
         {
             root = root,
@@ -242,6 +248,10 @@ public class LightShardManager : MonoBehaviour
     {
         shard.collected = true;
         collectedCount++;
+
+        AudioSource amb = shard.root != null ? shard.root.GetComponent<AudioSource>() : null;
+        if (amb != null) amb.Stop();
+        sfxManager?.PlayShardPickup(collectedCount, shardsPerWorld);
 
         if (playerController != null)
         {
@@ -479,7 +489,7 @@ public class LightShardManager : MonoBehaviour
         counterText = countObj.AddComponent<TextMeshProUGUI>();
         counterText.fontSize = 24f;
         counterText.alignment = TextAlignmentOptions.TopRight;
-        counterText.color = new Color(1f, 1f, 1f, 0.9f);
+        counterText.color = Color.white;
         counterText.characterSpacing = 4f;
         counterText.raycastTarget = false;
         RectTransform cRt = counterText.rectTransform;

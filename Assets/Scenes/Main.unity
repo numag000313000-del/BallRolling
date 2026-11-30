@@ -329,7 +329,7 @@ MonoBehaviour:
     FieldOfView: 60.000004
     OrthographicSize: 5
     NearClipPlane: 0.3
-    FarClipPlane: 5000
+    FarClipPlane: 3000
     Dutch: 0
     ModeOverride: 0
     PhysicalProperties:
@@ -478,8 +478,8 @@ Rigidbody:
   m_GameObject: {fileID: 113863440}
   serializedVersion: 5
   m_Mass: 65
-  m_LinearDamping: 0.001
-  m_AngularDamping: 0.001
+  m_LinearDamping: 0.01
+  m_AngularDamping: 0.01
   m_CenterOfMass: {x: 0, y: 0, z: 0}
   m_InertiaTensor: {x: 1, y: 1, z: 1}
   m_InertiaRotation: {x: 0, y: 0, z: 0, w: 1}
@@ -534,8 +534,8 @@ MonoBehaviour:
   airControlAcceleration: 12
   enableStepUp: 1
   maxStepHeight: 0.55
-  stepProbeDistance: 0.38
-  stepClimbSpeed: 9
+  stepProbeDistance: 0.44
+  stepClimbSpeed: 15
   stepForwardBoost: 6
   chargeRate: 150
   maxStoredPower: 200
@@ -951,55 +951,6 @@ Transform:
   m_Children: []
   m_Father: {fileID: 666974352}
   m_LocalEulerAnglesHint: {x: -30, y: 0, z: 0}
---- !u!1 &463284150
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 463284152}
-  - component: {fileID: 463284151}
-  m_Layer: 0
-  m_Name: Global Volume
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!114 &463284151
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 463284150}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.Volume
-  m_IsGlobal: 1
-  priority: 0
-  blendDistance: 0
-  weight: 1
-  sharedProfile: {fileID: 11400000, guid: 2a4c619829954fc41971765ea7206540, type: 2}
---- !u!4 &463284152
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 463284150}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 3.3785563, y: -0.429522, z: -1.9918529}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 0}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &574334114
 GameObject:
   m_ObjectHideFlags: 0
@@ -1096,6 +1047,55 @@ Transform:
   - {fileID: 326642845}
   - {fileID: 1355095998}
   - {fileID: 983329445}
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &668856032
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 668856034}
+  - component: {fileID: 668856033}
+  m_Layer: 0
+  m_Name: Global Volume
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &668856033
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 668856032}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 172515602e62fb746b5d573b38a5fe58, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Core.Runtime::UnityEngine.Rendering.Volume
+  m_IsGlobal: 1
+  priority: 0
+  blendDistance: 0
+  weight: 1
+  sharedProfile: {fileID: 11400000, guid: a02a8d33234a92b438f2210d8a96c172, type: 2}
+--- !u!4 &668856034
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 668856032}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 23.973629, y: 14.174755, z: 181.70316}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &905463271
@@ -1304,7 +1304,7 @@ Camera:
     width: 1
     height: 1
   near clip plane: 0.3
-  far clip plane: 5000
+  far clip plane: 3000
   field of view: 60.000004
   orthographic: 0
   orthographic size: 5
@@ -1576,6 +1576,218 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1239114700
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1239114701}
+  - component: {fileID: 1239114705}
+  - component: {fileID: 1239114704}
+  - component: {fileID: 1239114706}
+  m_Layer: 0
+  m_Name: BGM
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1239114701
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1239114700}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 34.63358, y: 4.79485, z: 94.9307}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1239114704
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1239114700}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3ce34627aa942384a9ce24590a102397, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WorldBgmManager
+  worldTracks:
+  - label: 01 Menger Cathedral
+    clip: {fileID: 8300000, guid: 8beb4e68c1e4d2d448d0b34676b57414, type: 3}
+    volume: 0.4
+    pitch: 1
+  - label: 02 Sandstone Arch Canyon
+    clip: {fileID: 8300000, guid: fae9679231f9d3f408be933d210e4832, type: 3}
+    volume: 0.4
+    pitch: 1
+  - label: 03 Gyroid Cavern
+    clip: {fileID: 8300000, guid: 553cc3d1b2a520d4e9829444f5849aa2, type: 3}
+    volume: 0.4
+    pitch: 1
+  initialFadeInDuration: 1
+  restartIfSameTrackOnRespawn: 0
+--- !u!82 &1239114705
+AudioSource:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1239114700}
+  m_Enabled: 1
+  serializedVersion: 4
+  OutputAudioMixerGroup: {fileID: -4816507012720558627, guid: 38e12fd17848a1846935893c5ff7fd0c, type: 2}
+  m_audioClip: {fileID: 0}
+  m_Resource: {fileID: 0}
+  m_PlayOnAwake: 1
+  m_Volume: 1
+  m_Pitch: 1
+  Loop: 0
+  Mute: 0
+  Spatialize: 0
+  SpatializePostEffects: 0
+  Priority: 128
+  DopplerLevel: 1
+  MinDistance: 1
+  MaxDistance: 500
+  Pan2D: 0
+  rolloffMode: 0
+  BypassEffects: 0
+  BypassListenerEffects: 0
+  BypassReverbZones: 0
+  rolloffCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 1
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  panLevelCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  spreadCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  reverbZoneMixCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+--- !u!114 &1239114706
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1239114700}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0321b88360c2f224ca412bf2c2ef7bf8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::DepthReverb
+  audioMixer: {fileID: 24100000, guid: 38e12fd17848a1846935893c5ff7fd0c, type: 2}
+  sendParamName: BGM_ReverbSend
+  dryVolumeParamName: BGM_DryVolume
+  decayTimeParamName: Reverb_DecayTime
+  roomHFParamName: Reverb_RoomHF
+  decayHFRatioParamName: Reverb_DecayHFRatio
+  player: {fileID: 113863444}
+  surfaceY: 10
+  deepestY: -125
+  depthExponent: 2
+  useSpatialEnclosure: 1
+  roofProbeHeight: 30
+  wallProbeDistance: 24
+  transitionSpeed: 2.5
+  worldProfiles:
+  - label: 01 Menger Cathedral
+    minDecay: 0.9
+    maxDecay: 4.8
+    minSendDb: -38
+    maxSendDb: -2
+    roomHF: -1300
+    decayHFRatio: 0.72
+    maxDryReductionDb: 2
+    enclosureWeight: 0.48
+  - label: 02 Sandstone Arch Canyon
+    minDecay: 0.6
+    maxDecay: 3.2
+    minSendDb: -42
+    maxSendDb: -5
+    roomHF: -1800
+    decayHFRatio: 0.58
+    maxDryReductionDb: 1.4
+    enclosureWeight: 0.35
+  - label: 03 Gyroid Cavern
+    minDecay: 1.2
+    maxDecay: 5.8
+    minSendDb: -36
+    maxSendDb: -0.5
+    roomHF: -2000
+    decayHFRatio: 0.55
+    maxDryReductionDb: 2.6
+    enclosureWeight: 0.6
 --- !u!1 &1355095993
 GameObject:
   m_ObjectHideFlags: 0
@@ -1887,14 +2099,69 @@ MonoBehaviour:
   colliderManager: {fileID: 1424305797}
   freeLookCamera: {fileID: 55902410}
   directionalLight: {fileID: 203844588}
-  shardManager: {fileID: 0}
-  fadeOutDuration: 0.42
+  shardManager: {fileID: 1424305799}
+  bgmManager: {fileID: 1239114704}
+  fadeOutDuration: 0.35
   holdBlackDuration: 0.08
-  fadeInDuration: 0.65
+  fadeInDuration: 0.55
   bannerHoldDuration: 2.4
   startingWorldIndex: 0
   fallRecoveryY: -132
-  presets: []
+  presets:
+  - title: 01  Menger Cathedral
+    subtitle: Infinite Orthogonal Monolith
+    terrainType: 0
+    iterations: 4
+    spawnHint: {x: 0, y: 4, z: 0}
+    searchMinY: -20
+    searchMaxY: 20
+    sunEulerAngles: {x: 48, y: -32, z: 0}
+    sunLightColor: {r: 1, g: 0.98, b: 0.94, a: 1}
+    sunIntensity: 1
+    paletteLow: {r: 0.28, g: 0.33, b: 0.4, a: 1}
+    paletteMid: {r: 0.56, g: 0.6, b: 0.65, a: 1}
+    paletteHigh: {r: 0.84, g: 0.85, b: 0.87, a: 1}
+    skyZenith: {r: 0.1, g: 0.28, b: 0.68, a: 1}
+    skyHorizon: {r: 0.55, g: 0.72, b: 0.88, a: 1}
+    abyssFog: {r: 0.1, g: 0.16, b: 0.26, a: 1}
+    fogDensity: 0.0012
+    volumetricIntensity: 0.45
+  - title: 02 Sandstone Arch Canyon
+    subtitle: Terraced Mesas & Stone Bridges
+    terrainType: 1
+    iterations: 4
+    spawnHint: {x: 0, y: 20, z: 0}
+    searchMinY: -50
+    searchMaxY: 55
+    sunEulerAngles: {x: 22, y: -125, z: 0}
+    sunLightColor: {r: 1, g: 0.84, b: 0.64, a: 1}
+    sunIntensity: 1.05
+    paletteLow: {r: 0.26, g: 0.2, b: 0.18, a: 1}
+    paletteMid: {r: 0.62, g: 0.48, b: 0.38, a: 1}
+    paletteHigh: {r: 0.86, g: 0.77, b: 0.66, a: 1}
+    skyZenith: {r: 0.09, g: 0.17, b: 0.38, a: 1}
+    skyHorizon: {r: 0.86, g: 0.56, b: 0.38, a: 1}
+    abyssFog: {r: 0.16, g: 0.12, b: 0.14, a: 1}
+    fogDensity: 0.0014
+    volumetricIntensity: 0.75
+  - title: 03  Gyroid Cavern
+    subtitle: Organic Karst Abyss
+    terrainType: 2
+    iterations: 4
+    spawnHint: {x: 0, y: 20, z: 0}
+    searchMinY: -60
+    searchMaxY: 44
+    sunEulerAngles: {x: 62, y: 40, z: 0}
+    sunLightColor: {r: 0.92, g: 0.98, b: 1, a: 1}
+    sunIntensity: 0.95
+    paletteLow: {r: 0.16, g: 0.22, b: 0.24, a: 1}
+    paletteMid: {r: 0.42, g: 0.46, b: 0.44, a: 1}
+    paletteHigh: {r: 0.68, g: 0.7, b: 0.65, a: 1}
+    skyZenith: {r: 0.12, g: 0.34, b: 0.52, a: 1}
+    skyHorizon: {r: 0.62, g: 0.78, b: 0.8, a: 1}
+    abyssFog: {r: 0.04, g: 0.12, b: 0.1, a: 1}
+    fogDensity: 0.0006
+    volumetricIntensity: 0.4
 --- !u!114 &1424305799
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2182,6 +2449,95 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::ShaderColorController
   playerTransform: {fileID: 113863444}
+--- !u!1 &1854168455
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1854168456}
+  - component: {fileID: 1854168457}
+  m_Layer: 0
+  m_Name: SFX
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &1854168456
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1854168455}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 22.39474, y: 0, z: 92.1287}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1854168457
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1854168455}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 402297348bbd702499a5cb395e24301b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::SfxManager
+  sfxMixerGroup: {fileID: -5941034784282985183, guid: 38e12fd17848a1846935893c5ff7fd0c, type: 2}
+  uiMixerGroup: {fileID: -5941034784282985183, guid: 38e12fd17848a1846935893c5ff7fd0c, type: 2}
+  shardPickupMelodic: {fileID: 8300000, guid: 4f82487cd7244ba46aed619728158e62, type: 3}
+  shardPickupLayer: {fileID: 8300000, guid: 6f8ec5fb6e7690b4382e415c72f63dd7, type: 3}
+  shardCompleteClip: {fileID: 8300000, guid: 323bae6f5bba85c46afb6c3600a1591f, type: 3}
+  shardIdleAmbienceLoop: {fileID: 8300000, guid: 5f84c3a547195514384f12a59eeab50b, type: 3}
+  shardPickupVolume: 0.75
+  shardCompleteVolume: 0.85
+  shardAmbienceVolume: 0.35
+  shardAmbienceMaxDistance: 32
+  windLoopClip: {fileID: 8300000, guid: 936afbabcc0bfe6418197b8542a4ea80, type: 3}
+  rollLoopClip: {fileID: 8300000, guid: b4ac5e91903d46a469adaf34cd906a78, type: 3}
+  jumpClips:
+  - {fileID: 8300000, guid: 532bb6311c7aff8498c356aec0f2acf5, type: 3}
+  windMaxVolume: 0.55
+  windStartSpeed: 14
+  windMaxSpeed: 65
+  rollMaxVolume: 0.45
+  rollMaxSpeed: 30
+  jumpVolume: 0.6
+  landLightClips: []
+  landMediumClips: []
+  landHeavyClips: []
+  minLandSpeed: 2.5
+  mediumLandSpeed: 12
+  heavyLandSpeed: 26
+  landMaxVolume: 0.75
+  chargeLoopClip: {fileID: 8300000, guid: 7055292b3f0cb0d45b42c61a4e95dc3d, type: 3}
+  brakeFrictionLoopClip: {fileID: 8300000, guid: d70375968e97d844e947022b06f08c38, type: 3}
+  chargeFullClip: {fileID: 0}
+  boostReleaseSmallClip: {fileID: 8300000, guid: 4ad86c942e5530b4fb9fb0b6667da02b, type: 3}
+  boostReleaseBigClip: {fileID: 8300000, guid: 09c4737c73c8626409ce2b376ecff1d0, type: 3}
+  chargeLoopVolume: 0.4
+  brakeLoopVolume: 0.45
+  chargeFullVolume: 0.65
+  boostReleaseVolume: 0.8
+  energyDepletedClip: {fileID: 8300000, guid: 340eb7366c29d7a49ab2a7ad0a76ca23, type: 3}
+  energyRecoveredClip: {fileID: 8300000, guid: 7c201f0cbde579d4e9c7c0cb6b6f3d17, type: 3}
+  energyVolume: 0.6
+  worldShiftClip: {fileID: 8300000, guid: d9f8600c0995c7647a30dd86c4f3a556, type: 3}
+  worldShiftVolume: 0.65
+  uiMenuOpenClip: {fileID: 8300000, guid: a98249f7538c956439fb0710c688e690, type: 3}
+  uiSelectClip: {fileID: 8300000, guid: 78f29cbbd655c294bb8fe78268595245, type: 3}
+  uiConfirmClip: {fileID: 8300000, guid: 263bc91c10400e644a2a4eb556801b36, type: 3}
+  uiVolume: 0.55
 --- !u!1 &1992270936
 GameObject:
   m_ObjectHideFlags: 0
@@ -2321,5 +2677,7 @@ SceneRoots:
   - {fileID: 905463275}
   - {fileID: 1152437746}
   - {fileID: 1424305796}
-  - {fileID: 463284152}
   - {fileID: 666974352}
+  - {fileID: 1239114701}
+  - {fileID: 1854168456}
+  - {fileID: 668856034}
